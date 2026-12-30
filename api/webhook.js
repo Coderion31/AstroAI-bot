@@ -1,5 +1,6 @@
 import { getCache, waitUntil } from "@vercel/functions";
 import { clipieConfigured, createClipie } from "../lib/clipie.cjs";
+import jukeboxCatalog from "../lib/jukebox-catalog.cjs";
 
 // ============================================================
 // /AstroAI Calculator: безопасный калькулятор с пошаговым решением
@@ -1611,6 +1612,79 @@ export default async function handler(req, res) {
     return false;
   }
 
+  function findPublicDomainAudio(query) {
+    const matches = [];
+    let highest = 0;
+    for (const [id, size, year, title, performers] of jukeboxCatalog) {
+      const artists = performers.length ? performers : [""];
+      for (const artist of artists) {
+        const score = trackMatch(query, { title, artist });
+        if (!score || score < highest) continue;
+        if (score > highest) {
+          highest = score;
+          matches.length = 0;
+        }
+        matches.push({ id, size, year, title, artist: score >= 3 ? artist : artists[0], score });
+      }
+    }
+    const versions = new Map();
+    for (const track of matches) {
+      const key = musicKey(track.title) + "|" + musicKey(track.artist);
+      if (!versions.has(key)) versions.set(key, track);
+    }
+    return [...versions.values()].slice(0, 5);
+  }
+
+  async function sendPublicDomainAudio(track, fields) {
+    if (!Number.isSafeInteger(track.id) || track.id < 1 ||
+        !Number.isSafeInteger(track.size) || track.size < 3 || track.size > 10 * 1024 * 1024 ||
+        track.year < 1900 || track.year > 1922) return false;
+    const filename = "jukebox-" + track.id + "_1.mp3";
+    const source = await fetch("https://data.labs.loc.gov/jukebox/audio/" + filename, {
+      redirect: "error", signal: AbortSignal.timeout(10000)
+    });
+    const length = source.headers.get("content-length");
+    if (source.status !== 200 || !source.body || (length !== null && Number(length) !== track.size)) {
+      await source.body?.cancel();
+      return false;
+    }
+    const bytes = new Uint8Array(track.size);
+    const reader = source.body.getReader();
+    let offset = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (offset + value.byteLength > bytes.length) {
+          await reader.cancel();
+          return false;
+        }
+        bytes.set(value, offset);
+        offset += value.byteLength;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const mp3 = (bytes[0] === 73 && bytes[1] === 68 && bytes[2] === 51) ||
+      (bytes[0] === 255 && (bytes[1] & 224) === 224);
+    if (offset !== bytes.length || !mp3) return false;
+
+    const form = new FormData();
+    form.set("chat_id", String(fields.chat_id));
+    if (fields.message_thread_id !== undefined) form.set("message_thread_id", String(fields.message_thread_id));
+    form.set("reply_parameters", JSON.stringify(fields.reply_parameters));
+    form.set("title", track.title.slice(0, 100));
+    if (track.artist) form.set("performer", track.artist.slice(0, 100));
+    form.set("parse_mode", "HTML");
+    form.set("caption", 'Запись ' + track.year + ' года · <a href="https://www.loc.gov/item/jukebox-' +
+      track.id + '/">Library of Congress, National Jukebox</a>');
+    form.set("audio", new Blob([bytes], { type: "audio/mpeg" }), filename);
+    const sent = await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/sendAudio", {
+      method: "POST", body: form, redirect: "error", signal: AbortSignal.timeout(20000)
+    });
+    return sent.ok && Boolean((await sent.json()).ok);
+  }
+
   async function sendAudioByName(input, fields) {
     const source = input.match(/^@([a-zA-Z]\w{3,31})(?:\s+|$)/);
     const name = input.slice(source?.[0].length || 0).trim();
@@ -1627,15 +1701,30 @@ export default async function handler(req, res) {
     }
     const audioChannels = new Set(configuredMusicChannels(process.env.MUSIC_AUDIO_CHANNELS));
     const visible = await searchPublicTelegram(query, title || name, source?.[1]?.toLowerCase(), audioChannels);
-    if (!visible.tracks.length) {
-      return say(visible.available
-        ? "Точного совпадения в доступных результатах Telegram нет. Уточни исполнителя или укажи @канал."
-        : "Поиск в Telegram сейчас недоступен. Попробуй позже.");
-    }
-
-    const best = visible.tracks.filter(track => track.score === visible.tracks[0].score);
+    const best = visible.tracks.filter(track => track.score === visible.tracks[0]?.score);
     const versions = new Set(best.map(track => musicKey(track.artist) + "|" + musicKey(track.title)));
     if (versions.size === 1 && await sendApprovedTelegramAudio(best, audioChannels, fields)) return;
+
+    const archive = source ? [] : findPublicDomainAudio(query);
+    const track = archive[0];
+    const sameVersion = track && versions.size === 1 &&
+      versions.has(musicKey(track.artist) + "|" + musicKey(track.title));
+    if (archive.length === 1 && (track.score >= 3 || !best.length || sameVersion)) {
+      if (await sendPublicDomainAudio(track, fields).catch(() => false)) return;
+    }
+    if (!best.length) {
+      if (archive.length > 1) {
+        return say("В открытом архиве есть несколько записей с таким названием. Уточни исполнителя:\n" +
+          archive.map(item => escapeHtml(item.artist || "исполнитель не указан")).join("\n"));
+      }
+      if (track) {
+        return say('Запись есть в архиве, но аудиофайл сейчас не удалось отправить. <a href="https://www.loc.gov/item/jukebox-' +
+          track.id + '/">Открыть запись в Library of Congress</a>.');
+      }
+      return say(visible.available
+        ? "Точного совпадения в Telegram и открытом архиве не нашёл. Уточни исполнителя или название."
+        : "Telegram сейчас недоступен, а в открытом архиве точного совпадения нет.");
+    }
 
     const links = best.slice(0, 5).map(track => {
       const label = [track.artist, track.title].filter(Boolean).join(" — ");
