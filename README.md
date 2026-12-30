@@ -1,4 +1,4 @@
-# XINDEX Bot
+# AstroAI Bot
 
 Telegram-бот с приветствием по `/start`. Деплой на Vercel (Serverless Function `api/webhook.js`), Node.js 22 или новее.
 
