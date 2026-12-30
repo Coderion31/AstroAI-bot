@@ -45,20 +45,48 @@ Before activating:
 | GINT_KV_REST_API_URL | dedicated Upstash HTTPS REST endpoint |
 | GINT_KV_REST_API_TOKEN | dedicated authenticated Redis REST token |
 | GINT_HMAC_KEY | 32 random bytes, hex-encoded (64 hex characters) |
+| GINT_PASSWORD_VERIFIER | secondary-auth verifier, `v1:<64-lowerhex salt>:<64-lowerhex HMAC-SHA256>` |
 
 Generate the HMAC secret with a local cryptographically secure random
 generator. Do not share the secret in a public log or chat.
-The dedicated GINT_KV_REST_API_URL and GINT_KV_REST_API_TOKEN names match a GINT_KV integration prefix. Generic KV_REST_API_*, UPSTASH_REDIS_REST_* or legacy GINT_REDIS_REST_* variables are intentionally not used as a fallback. Missing/invalid configuration disables both recording and reports. The activation timestamp is a lower bound for stored and reported service/message dates; older queued or edited messages are excluded. When adding a group, set the timestamp to the current time after its notice (coverage for earlier groups will also restart).
+The dedicated GINT_KV_REST_API_URL and GINT_KV_REST_API_TOKEN names match a GINT_KV integration prefix. Generic KV_REST_API_*, UPSTASH_REDIS_REST_* or legacy GINT_REDIS_REST_* variables are intentionally not used as a fallback. Missing/invalid base configuration disables both recording and reports. Missing or invalid password verifier disables reports without changing existing event recording. The activation timestamp is a lower bound for stored and reported service/message dates; older queued or edited messages are excluded. When adding a group, set the timestamp to the current time after its notice (coverage for earlier groups will also restart).
 Use the same HMAC key throughout the retention window; rotating it
 starts a new namespace.
 
+Generate a **new random password** (do not reuse a PIN, exposed secret, or
+any password used elsewhere) and its verifier in a trusted, local process:
+
+```js
+const { randomBytes, createHmac } = require("node:crypto");
+const password = randomBytes(24).toString("base64url");
+const salt = randomBytes(32);
+const verifier = "v1:" + salt.toString("hex") + ":" +
+  createHmac("sha256", salt).update("gint-password-v1\0").update(password, "utf8").digest("hex");
+```
+
+Store only `verifier` in the sensitive production GINT_PASSWORD_VERIFIER
+environment variable. Securely give the newly generated 32-character
+`password` only to the independently verified authorized recipients.
+Do not print secrets to a public console, log, issue, or repository.
+The verifier is independent of GINT_HMAC_KEY; rotating the password and
+verifier does not change event pseudonyms. The password is a second
+factor in addition to the allowlist and current group-admin status.
+
 ## Usage
 
-In a **private** conversation with the bot, send
-`/AstroAI GINT ID_ГРУППЫ`.
-If there is exactly one configured group, `/AstroAI GINT` also works.
+In a **private** conversation with the bot, send the whole command once:
+`/AstroAI GINT ID_ГРУППЫ ПАРОЛЬ`.
+If there is exactly one configured group, `/AstroAI GINT ПАРОЛЬ` also works.
 For observed actions of a participant whose numeric ID is already known,
-send `/AstroAI GINT ID_ГРУППЫ ID_УЧАСТНИКА`.
+send `/AstroAI GINT ID_ГРУППЫ ID_УЧАСТНИКА ПАРОЛЬ`.
+Never send the password alone or in a group. There is no separate reply
+prompt, session, or password-only access. The bot checks the verifier
+using a constant-time comparison and the dedicated store’s rate limit
+before reading any report records. It makes a best-effort attempt to
+delete the initiating allowlisted user’s own credential-bearing private
+command without echoing the password. Telegram bot DMs are not
+end-to-end encrypted and deletion is not guaranteed; rotate a password
+if it may have been exposed.
 There is no participant directory, bulk export or risk score.
 Requests are checked against the three verified IDs, enrolled
 group IDs, and current group administrator status. No group reply
@@ -67,6 +95,13 @@ from ordinary Telegram forwarding/saving (screenshots remain possible).
 
 ## Data and limits
 
+- Five failed password verifications per allowlisted caller, across all
+  enrolled groups, lock reports for that caller until a fixed 15-minute
+  window expires. A successful verification before lockout clears the
+  counter. The separate atomic Redis auth key contains a pseudonymous
+  caller digest and failure count only, with a non-sliding 900-second TTL.
+  A rate-limiter error denies report access. Neither password nor verifier
+  is stored in this key or sent to Redis/Telegram by the bot.
 - No retrospective API or import is used; joins before activation or not
   received as Telegram's service-message update remain unknown.
 - The report counts successful moderation actions as separate metrics,
