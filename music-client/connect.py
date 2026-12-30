@@ -19,7 +19,7 @@ from telethon.sessions import StringSession
 from device import STORE, device_key, read, save
 from tracks import BOT, BOT_ID, Search
 
-ENDPOINT = "https://xindex-bot.vercel.app/api/webhook"
+ENDPOINT = "https://astro-ai1324-bot.vercel.app/api/webhook"
 logging.disable(logging.CRITICAL)
 
 
