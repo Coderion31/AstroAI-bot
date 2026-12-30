@@ -1439,26 +1439,27 @@ export default async function handler(req, res) {
     const input = message.text.trim();
     const command = input.match(/^\/astroai(?:@([a-z0-9_]+))?\s+music(?:\s+([\s\S]+))?$/i);
     if (command?.[1] && command[1].toLowerCase() !== "astroai_1324bot") return true;
-    const prompt = message.reply_to_message;
-    const botId = TELEGRAM_TOKEN.split(":")[0];
-    const isPrompt = String(prompt?.from?.id) === botId &&
-      prompt.text === MUSIC_PROMPT;
-    if (!command && (!isPrompt || input.startsWith("/"))) return false;
+    if (!command && (!input || input.startsWith("/"))) return false;
 
     const thread = message.is_topic_message ? message.message_thread_id : undefined;
     const fields = {
       chat_id: chatId, message_thread_id: thread,
       reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true }
     };
-    const cache = getCache({ namespace: "astroai-music-prompts-" + botId });
+    const botId = TELEGRAM_TOKEN.split(":")[0];
+    const prompt = message.reply_to_message;
+    const isPrompt = String(prompt?.from?.id) === botId && prompt.text === MUSIC_PROMPT;
     const owner = message.from?.id;
-    const prefix = "question:" + chatId + ":";
+    const canAsk = Number.isSafeInteger(owner) && !message.sender_chat;
+    const cache = getCache({ namespace: "astroai-music-prompts-" + botId });
+    const key = "pending:" + chatId + ":" + (thread ?? 0) + ":" + owner;
     const name = (command?.[2] ?? (command ? "" : input)).trim();
     if (!command) {
-      const session = await cache.get(prefix + prompt.message_id).catch(() => null);
-      if (!session || message.sender_chat || session.owner !== owner || session.thread !== (thread ?? 0)) return true;
+      if (!canAsk || (prompt && !isPrompt)) return isPrompt;
+      const session = await cache.get(key).catch(() => null);
+      if (!session || (prompt && prompt.message_id !== session.promptId)) return isPrompt;
     } else if (!name) {
-      if (!Number.isSafeInteger(owner) || message.sender_chat) {
+      if (!canAsk) {
         await tgSend({ ...fields, text: "Отправь команду со своего аккаунта или укажи название после /AstroAI Music." });
         return true;
       }
@@ -1468,12 +1469,13 @@ export default async function handler(req, res) {
         reply_markup: { force_reply: true, selective: true, input_field_placeholder: "Исполнитель и название трека" }
       });
       if (sent?.ok && Number.isSafeInteger(sent.result?.message_id)) {
-        await cache.set(prefix + sent.result.message_id, { owner, thread: thread ?? 0 }, { ttl: 900 })
+        await cache.set(key, { promptId: sent.result.message_id }, { ttl: 180 })
           .catch(() => tgSend({ ...fields, text: "Не удалось открыть запрос. Укажи название после /AstroAI Music." }));
       }
       return true;
     }
 
+    if (canAsk) await cache.delete(key).catch(() => {});
     await sendAudioByName(name, fields);
     return true;
   }
