@@ -1415,7 +1415,7 @@ export default async function handler(req, res) {
   }
 
   const stateUrl = "https://api.github.com/repos/" +
-    (process.env.STATE_REPO || "Coderion31/xindex-bot-state") + "/contents/state.json";
+    (process.env.STATE_REPO || "Coderion31/AstroAI-bot-state") + "/contents/state.json";
   const stateHeaders = { "User-Agent": "AstroAIBot" };
   if (process.env.GITHUB_STATE_TOKEN) stateHeaders.Authorization = "Bearer " + process.env.GITHUB_STATE_TOKEN;
   let stateSha;
