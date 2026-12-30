@@ -477,11 +477,12 @@ export default async function handler(req, res) {
   }
 
   async function sendMediaFile(kind, blob, filename, caption) {
+    const isVideo = kind === "video";
     const fd = new FormData();
     fd.append("chat_id", String(chatId));
     if (caption) fd.append("caption", caption);
-    fd.append(kind === "video" ? "video" : "photo", blob, filename);
-    const sendR = await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/send" + (kind === "video" ? "Video" : "Photo"), {
+    fd.append(isVideo ? "video" : "photo", blob, filename);
+    const sendR = await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/send" + (isVideo ? "Video" : "Photo"), {
       method: "POST",
       body: fd
     }).catch(function () { return null; });
