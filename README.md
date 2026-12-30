@@ -1,11 +1,10 @@
 # XINDEX Bot
 
-Telegram-бот с приветствием по `/start` и кнопками-ссылками на сервисы игр и музыки. Деплой на Vercel (Serverless Function `api/webhook.js`), Node.js 22 или новее.
+Telegram-бот с приветствием по `/start`. Деплой на Vercel (Serverless Function `api/webhook.js`), Node.js 22 или новее.
 
 ## Команды
 
-- `/start` — приветствие + кнопки с ссылками
-- Кнопка «ℹ️ О сервисах» — информация
+- `/start` — приветствие и список команд
 - `/NovaAI Calculator <пример>` — решает арифметический пример и объясняет решение по шагам (например: `/NovaAI Calculator 2+2*2`)
 - `/NovaAI Pictures <опиши>` — генерирует картинку по описанию (например: `/NovaAI Pictures лес зимой`)
 - `/NovaAI Video <опиши>` — генерирует видео по описанию (например: `/NovaAI Video кот идёт по снегу`)
@@ -147,10 +146,8 @@ Windows-приложение XINDEX Music получает название и �
 | `CLIPIE_API_KEY` | Рабочий ключ Clipie для генерации изображений и видео | Секрет Vercel |
 | `CLIPIE_MAX_USD` | Необязательный предел стоимости одной генерации Clipie в долларах | Переменная Vercel |
 | `POLLINATIONS_KEY` | Ключ сервиса генерации медиа | Секрет Vercel |
-| `GAMES_URL` | Ссылка на сервис игр | `https://example.com/games` |
 | `MUSIC_DEVICE_HASH` | SHA-256 ключа подключённого Windows-клиента | Вывод `python music-client/device.py` |
 | `MUSIC_TELEGRAM_CHANNELS` | Дополнительные открытые каналы с аудио в порядке приоритета, через запятую | `@my_music,@second_channel` |
-| `MUSIC_URL` | Ссылка на сервис музыки | `https://example.com/music` |
 
 ## Деплой на Vercel
 
@@ -161,8 +158,6 @@ Windows-приложение XINDEX Music получает название и �
 3. В разделе **Environment Variables** добавь:
    - `TELEGRAM_TOKEN` — токен бота
    - `BOT_WEBHOOK_SECRET` — секрет вебхука
-   - `GAMES_URL` — ссылка на сервис игр
-   - `MUSIC_URL` — ссылка на сервис музыки
 4. **Deploy**. Платформа сама соберёт `api/webhook.js` (Framework: Other, там есть `vercel.json`).
 5. Зарегистрируй webhook по инструкции ниже.
 

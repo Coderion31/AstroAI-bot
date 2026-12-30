@@ -337,8 +337,6 @@ const musicSearchCache = new Map();
 
 export default async function handler(req, res) {
   const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN || "";
-  const GAMES_URL = process.env.GAMES_URL;
-  const MUSIC_URL = process.env.MUSIC_URL || "https://coderion31.github.io/xindex-music/";
 
   if (!TELEGRAM_TOKEN) {
     res.status(500).json({ ok: false, error: "TELEGRAM_TOKEN not set" });
@@ -786,13 +784,6 @@ export default async function handler(req, res) {
 
   // ---------- /NovaAI <запрос> : поиск по Википедии ----------
   // Текст приветствия / перечня всех функций
-  function welcomeKeyboard() {
-    const buttons = [];
-    if (GAMES_URL) buttons.push({ text: "🎮 Игры", url: GAMES_URL });
-    buttons.push({ text: "🎵 Музыка", url: MUSIC_URL });
-    return { inline_keyboard: [buttons, [{ text: "ℹ️ О сервисах", callback_data: "about" }]] };
-  }
-
   function novaWelcomeText() {
     return (
       "👋 <b>Привет! Я NovaAI Bot</b> — твой универсальный помощник в Telegram!\n\n" +
@@ -815,7 +806,7 @@ export default async function handler(req, res) {
     const query = m[1] ? m[1].trim() : "";
     // /NovaAI start (или help/помощь) — поздороваться и рассказать о функциях
     if (/^(start|старт|help|помощь|справка|команды|menu|меню)$/i.test(query)) {
-      await tgSend({ text: novaWelcomeText(), reply_markup: welcomeKeyboard() });
+      await tgSend({ text: novaWelcomeText() });
       return { ok: true };
     }
     if (!query) {
@@ -2310,24 +2301,23 @@ export default async function handler(req, res) {
   }
 
   if (update.message && update.message.text === "/start") {
-    await tgSend({ text: novaWelcomeText(), reply_markup: welcomeKeyboard() });
+    await tgSend({ text: novaWelcomeText() });
     return res.status(200).json({ ok: true });
 
-  } else if (update.callback_query && update.callback_query.data === "about") {
-    await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/answerCallbackQuery", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ callback_query_id: update.callback_query.id })
-    });
-    text =
-      "ℹ️ <b>О сервисах</b>\n\n" +
-      "🎮 Сервис игр — это наше игровое пространство.\n" +
-      "🎵 Сервис музыки — NovaAI MUSIC, демо музыкального стриминга.\n\n" +
-      "Кнопки выше ведут на наши сайты. Приятного пользования!";
+  } else if (update.callback_query?.data === "about") {
+    const { id, message } = update.callback_query;
+    await Promise.allSettled([
+      telegramMusicRequest("answerCallbackQuery", { callback_query_id: id }),
+      telegramMusicRequest("editMessageReplyMarkup", {
+        chat_id: chatId, message_id: message.message_id, reply_markup: { inline_keyboard: [] }
+      })
+    ]);
+    return res.status(200).json({ ok: true });
   } else if (update.message && update.message.text) {
     text =
       "Привет! Я бот NovaAI.\n\n" +
       "Команды:\n" +
-      "/start — приветствие и наши сервисы\n" +
+      "/start — приветствие и список команд\n" +
       "/NovaAI Music — найти трек в Telegram\n" +
       "/NovaAI Calculator &lt;пример&gt; — решить пример с объяснением (например: /NovaAI Calculator (8-3)*4^2)\n" +
       "/NovaAI Pictures &lt;опиши&gt; — сгенерировать картинку (например: /NovaAI Pictures кот в шляпе)\n" +
