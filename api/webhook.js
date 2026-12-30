@@ -1,6 +1,6 @@
 import { getCache, waitUntil } from "@vercel/functions";
 import freeMedia from "../lib/free-media.cjs";
-import jukeboxCatalog from "../lib/jukebox-catalog.cjs";
+import musicModule from "../lib/music.cjs";
 import gintModule from "../lib/gint.cjs";
 
 // ============================================================
@@ -532,8 +532,8 @@ export default async function handler(req, res) {
       "<code>/AstroAI Edit добавь луну</code>\n" +
       "Бесплатный редактор пока не подключён.\n\n" +
       "🎵 <b>Музыка</b>\n" +
-      "<code>/AstroAI Music DJ PESO — MONTAGEM RELAXANTE</code>\n" +
-      "Найдёт трек в Telegram.\n\n" +
+      "<code>/AstroAI Music Бетховен — Лунная соната</code>\n" +
+      "Поиск в проверенном историческом архиве. Личная медиатека доступна только в личном чате с ботом.\n\n" +
       "📚 <b>Википедия</b>\n" +
       "<code>/AstroAI Почему небо голубое?</code>\n" +
       "Найдёт короткий ответ.\n\n" +
@@ -1233,311 +1233,11 @@ export default async function handler(req, res) {
   }
 
   // ---------- /AstroAI Music ----------
-  const MUSIC_PROMPT = "Название Трека?";
-  const AUDIO_EXTENSION = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
-
-  async function handleMusic(message) {
-    const input = message.text.trim();
-    const command = input.match(/^\/astroai(?:@([a-z0-9_]+))?\s+music(?:\s+([\s\S]+))?$/i);
-    if (command?.[1] && command[1].toLowerCase() !== "astroai_1324bot") return true;
-    if (!command && (!input || input.startsWith("/"))) return false;
-
-    const thread = message.is_topic_message ? message.message_thread_id : undefined;
-    const fields = {
-      chat_id: chatId, message_thread_id: thread,
-      reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true }
-    };
-    const botId = TELEGRAM_TOKEN.split(":")[0];
-    const prompt = message.reply_to_message;
-    const isPrompt = String(prompt?.from?.id) === botId && prompt.text?.toLowerCase() === MUSIC_PROMPT.toLowerCase();
-    const owner = message.from?.id;
-    const canAsk = Number.isSafeInteger(owner) && !message.sender_chat;
-    const cache = getCache({ namespace: "astroai-music-prompts-" + botId });
-    const key = "pending:" + chatId + ":" + (thread ?? 0) + ":" + owner;
-    const name = (command?.[2] ?? (command ? "" : input)).trim();
-    if (!command) {
-      if (!canAsk || (prompt && !isPrompt)) return isPrompt;
-      const session = await cache.get(key).catch(() => null);
-      if (!session || (prompt && prompt.message_id !== session.promptId)) return isPrompt;
-    } else if (!name) {
-      if (!canAsk) {
-        await tgSend({ ...fields, text: "Отправь команду со своего аккаунта или укажи название после /AstroAI Music." });
-        return true;
-      }
-      const sent = await tgSend({
-        ...fields,
-        text: MUSIC_PROMPT,
-        reply_markup: { force_reply: true, selective: true, input_field_placeholder: "Исполнитель и название трека" }
-      });
-      if (sent?.ok && Number.isSafeInteger(sent.result?.message_id)) {
-        await cache.set(key, { promptId: sent.result.message_id }, { ttl: 180 })
-          .catch(() => tgSend({ ...fields, text: "Не удалось открыть запрос. Укажи название после /AstroAI Music." }));
-      }
-      return true;
-    }
-
-    if (canAsk) await cache.delete(key).catch(() => {});
-    await sendAudioByName(name, fields);
-    return true;
-  }
-
-  function musicKey(text) {
-    return text.normalize("NFKC").toLowerCase().replace(/ё/g, "е")
-      .replace(/['’]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  }
-
-  function trackMatch(query, track) {
-    const title = musicKey(track.title);
-    const artist = musicKey(track.artist);
-    const combined = artist ? [artist + " " + title, title + " " + artist] : [];
-    if (query.artist) {
-      if (query.title === title && query.artist === artist) return 3;
-      if (combined.includes(query.full) || title === query.full || title === query.reversed) return 2;
-      return 0;
-    }
-    if (combined.includes(query.full)) return 3;
-    return query.full === title ? 2 : 0;
-  }
-
-  async function telegramMusicRequest(method, params) {
-    const response = await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/" + method, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(params),
-      signal: AbortSignal.timeout(7000)
-    });
-    return response.json();
-  }
-
-  function trackText(value) {
-    const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
-    return value.replace(/<[^>]*>/g, "").replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (_, code) => {
-      if (!code.startsWith("#")) return entities[code.toLowerCase()];
-      const point = /^#x/i.test(code) ? parseInt(code.slice(2), 16) : Number(code.slice(1));
-      return point <= 0x10ffff ? String.fromCodePoint(point) : "";
-    }).replace(/(?:https?:\/\/t\.me\/|@)\w+/gi, " ")
-      .replace(/^[\s|•-]+|[\s|•-]+$/g, "").replace(/\s+/g, " ");
-  }
-
-  function telegramTracks(html, channel, query) {
-    const results = [];
-    for (const card of html.split('class="tgme_widget_message_document_wrap"').slice(1)) {
-      const end = card.indexOf("</a>");
-      if (end < 0 || end > 6000) continue;
-      const document = card.slice(0, end);
-      const post = document.match(/^\s+href="https:\/\/t\.me\/(\w{4,32})\/([1-9]\d{0,9})(?:\?single)?"/);
-      if (!post || post[1].toLowerCase() !== channel.toLowerCase()) continue;
-      if (!/class="tgme_widget_message_document_icon [^"]*\baudio\b[^"]*"/.test(document)) continue;
-      const titleField = document.match(/class="tgme_widget_message_document_title[^"]*"[^>]*>([\s\S]*?)<\/div>/);
-      const artistField = document.match(/class="tgme_widget_message_document_extra[^"]*"[^>]*>([\s\S]*?)<\/div>/);
-      let title = trackText(titleField?.[1] || "").replace(AUDIO_EXTENSION, "").trim();
-      let artist = trackText(artistField?.[1] || "");
-      if (/^(?:<unknown>|unknown artist|неизвестный исполнитель)$/i.test(artist)) artist = "";
-      if (!title || /^(audio|аудио)$/i.test(title)) continue;
-      // В некоторых каналах исполнитель и название записаны в одном поле.
-      const [left, right] = title.split(/\s+[-–—]\s+(.+)/s);
-      if (right && (!artist || musicKey(left) === musicKey(artist) || musicKey(right) === musicKey(artist))) {
-        const reversed = query.title === musicKey(left) || (artist && musicKey(right) === musicKey(artist));
-        artist = reversed ? right : left;
-        title = reversed ? left : right;
-      }
-      const messageId = Number(post[2]);
-      results.push({ title, artist, channel, messageId, page: "https://t.me/" + channel + "/" + messageId });
-    }
-    return results;
-  }
-
-  async function searchTelegramChannel(channel, term, query) {
-    const url = "https://t.me/s/" + channel + "?q=" + encodeURIComponent(term);
-
-    const response = await fetch(url, {
-      redirect: "error", headers: { Accept: "text/html" }, signal: AbortSignal.timeout(7000)
-    });
-    if (!response.ok) throw new Error("Telegram search HTTP " + response.status);
-    const html = await response.text();
-    if (!html.includes("tgme_channel_info")) throw new Error("Channel preview unavailable");
-    return telegramTracks(html, channel, query);
-  }
-
-  function telegramScore(query, track) {
-    const exact = trackMatch(query, track);
-    if (exact) return exact;
-    // Неполные совпадения доступны только для явного выбора.
-    const title = musicKey(track.title);
-    const artist = musicKey(track.artist);
-    if (!title) return 0;
-    const words = new Set((artist + " " + title).split(" "));
-    if (query.artist && !query.artist.split(" ").every(word => artist.split(" ").includes(word))) return 0;
-    return query.full.split(" ").every(word => words.has(word)) ? 1 : 0;
-  }
-
-  function configuredMusicChannels(value) {
-    return (value || "").split(/[\s,]+/).map(channel => channel.replace(/^@/, "").toLowerCase())
-      .filter(channel => /^[a-z]\w{3,31}$/.test(channel));
-  }
-
-  async function searchPublicTelegram(query, title, source, audioChannels) {
-    const defaults = ["yenglish", "linguahost", "miandandy", "miyagi_and", "brasilphonk", "brazilian_phonk", "phonk_trap", "krasherphonk"];
-    const configured = configuredMusicChannels(process.env.MUSIC_TELEGRAM_CHANNELS);
-    const channels = source ? [source] : [...new Set([...audioChannels, ...configured, ...defaults])].slice(0, 16);
-    const pages = await Promise.allSettled(channels.map(channel => searchTelegramChannel(channel, title, query)));
-    const tracks = pages.flatMap(page => page.status === "fulfilled" ? page.value : [])
-      .map(track => ({ ...track, score: telegramScore(query, track) }))
-      .filter(track => track.score >= 2).sort((a, b) => b.score - a.score);
-    return {
-      tracks: [...new Map(tracks.map(track => [track.page, track])).values()],
-      available: pages.some(page => page.status === "fulfilled")
-    };
-  }
-
-  async function sendApprovedTelegramAudio(tracks, audioChannels, fields) {
-    const candidates = tracks.filter(track => audioChannels.has(track.channel.toLowerCase()));
-    const checked = new Map();
-    for (const track of candidates.slice(0, 3)) {
-      if (!checked.has(track.channel)) {
-        const response = await telegramMusicRequest("getChat", { chat_id: "@" + track.channel }).catch(() => null);
-        const channel = response?.result;
-        checked.set(track.channel, response?.ok && channel?.type === "channel" &&
-          channel.username?.toLowerCase() === track.channel.toLowerCase() &&
-          !channel.has_protected_content && Number.isSafeInteger(channel.id) ? channel.id : null);
-      }
-      const fromChatId = checked.get(track.channel);
-      if (fromChatId === null) continue;
-      const copied = await telegramMusicRequest("copyMessage", {
-        ...fields, from_chat_id: fromChatId, message_id: track.messageId,
-        caption: [track.artist, track.title].filter(Boolean).join(" — ").slice(0, 180)
-      }).catch(() => null);
-      if (copied?.ok) return true;
-    }
-    return false;
-  }
-
-  function findPublicDomainAudio(query) {
-    const matches = [];
-    let highest = 0;
-    for (const [id, size, year, title, performers] of jukeboxCatalog) {
-      const artists = performers.length ? performers : [""];
-      for (const artist of artists) {
-        const score = trackMatch(query, { title, artist });
-        if (!score || score < highest) continue;
-        if (score > highest) {
-          highest = score;
-          matches.length = 0;
-        }
-        matches.push({ id, size, year, title, artist: score >= 3 ? artist : artists[0], score });
-      }
-    }
-    const versions = new Map();
-    for (const track of matches) {
-      const key = musicKey(track.title) + "|" + musicKey(track.artist);
-      if (!versions.has(key)) versions.set(key, track);
-    }
-    return [...versions.values()].slice(0, 5);
-  }
-
-  async function sendPublicDomainAudio(track, fields) {
-    if (!Number.isSafeInteger(track.id) || track.id < 1 ||
-        !Number.isSafeInteger(track.size) || track.size < 3 || track.size > 10 * 1024 * 1024 ||
-        track.year < 1900 || track.year > 1922) return false;
-    const filename = "jukebox-" + track.id + "_1.mp3";
-    const source = await fetch("https://data.labs.loc.gov/jukebox/audio/" + filename, {
-      redirect: "error", signal: AbortSignal.timeout(10000)
-    });
-    const length = source.headers.get("content-length");
-    if (source.status !== 200 || !source.body || (length !== null && Number(length) !== track.size)) {
-      await source.body?.cancel();
-      return false;
-    }
-    const bytes = new Uint8Array(track.size);
-    const reader = source.body.getReader();
-    let offset = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (offset + value.byteLength > bytes.length) {
-          await reader.cancel();
-          return false;
-        }
-        bytes.set(value, offset);
-        offset += value.byteLength;
-      }
-    } finally {
-      reader.releaseLock();
-    }
-    const mp3 = (bytes[0] === 73 && bytes[1] === 68 && bytes[2] === 51) ||
-      (bytes[0] === 255 && (bytes[1] & 224) === 224);
-    if (offset !== bytes.length || !mp3) return false;
-
-    const form = new FormData();
-    form.set("chat_id", String(fields.chat_id));
-    if (fields.message_thread_id !== undefined) form.set("message_thread_id", String(fields.message_thread_id));
-    form.set("reply_parameters", JSON.stringify(fields.reply_parameters));
-    form.set("title", track.title.slice(0, 100));
-    if (track.artist) form.set("performer", track.artist.slice(0, 100));
-    form.set("parse_mode", "HTML");
-    form.set("caption", 'Запись ' + track.year + ' года · <a href="https://www.loc.gov/item/jukebox-' +
-      track.id + '/">Library of Congress, National Jukebox</a>');
-    form.set("audio", new Blob([bytes], { type: "audio/mpeg" }), filename);
-    const sent = await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/sendAudio", {
-      method: "POST", body: form, redirect: "error", signal: AbortSignal.timeout(20000)
-    });
-    return sent.ok && Boolean((await sent.json()).ok);
-  }
-
-  async function sendAudioByName(input, fields) {
-    const source = input.match(/^@([a-zA-Z]\w{3,31})(?:\s+|$)/);
-    const name = input.slice(source?.[0].length || 0).trim();
-    const [artist, title] = name.split(/(?:\s+-\s+|\s*[–—]\s*)(.+)/s);
-    const query = {
-      title: musicKey(title || name),
-      artist: title ? musicKey(artist) : "",
-      full: musicKey(name),
-      reversed: title ? musicKey(title + " " + artist) : ""
-    };
-    const say = text => tgSend({ ...fields, text });
-    if (!query.title || name.length > 200 || (input.startsWith("@") && !source)) {
-      return say("Укажи название трека и, если знаешь, исполнителя. До 200 символов.");
-    }
-    const audioChannels = new Set(configuredMusicChannels(process.env.MUSIC_AUDIO_CHANNELS));
-    const visible = await searchPublicTelegram(query, title || name, source?.[1]?.toLowerCase(), audioChannels);
-    const best = visible.tracks.filter(track => track.score === visible.tracks[0]?.score);
-    const versions = new Set(best.map(track => musicKey(track.artist) + "|" + musicKey(track.title)));
-    if (versions.size === 1 && await sendApprovedTelegramAudio(best, audioChannels, fields)) return;
-
-    const archive = source ? [] : findPublicDomainAudio(query);
-    const track = archive[0];
-    const sameVersion = track && versions.size === 1 &&
-      versions.has(musicKey(track.artist) + "|" + musicKey(track.title));
-    if (archive.length === 1 && (track.score >= 3 || !best.length || sameVersion)) {
-      if (await sendPublicDomainAudio(track, fields).catch(() => false)) return;
-    }
-    if (!best.length) {
-      if (archive.length > 1) {
-        return say("В открытом архиве есть несколько записей с таким названием. Уточни исполнителя:\n" +
-          archive.map(item => escapeHtml(item.artist || "исполнитель не указан")).join("\n"));
-      }
-      if (track) {
-        return say('Запись есть в архиве, но аудиофайл сейчас не удалось отправить. <a href="https://www.loc.gov/item/jukebox-' +
-          track.id + '/">Открыть запись в Library of Congress</a>.');
-      }
-      return say(visible.available
-        ? "Точного совпадения в Telegram и открытом архиве не нашёл. Уточни исполнителя или название."
-        : "Telegram сейчас недоступен, а в открытом архиве точного совпадения нет.");
-    }
-
-    const links = best.slice(0, 5).map(track => {
-      const label = [track.artist, track.title].filter(Boolean).join(" — ");
-      return '<a href="' + track.page + '">' + escapeHtml(label.slice(0, 100)) + '</a>';
-    });
-    const heading = versions.size > 1
-      ? "Нашёл несколько совпадений. Уточни исполнителя:"
-      : "Нашёл публикацию в Telegram:";
-    return tgSend({
-      ...fields, text: heading + "\n" + links.join("\n"),
-      link_preview_options: { is_disabled: true }
-    });
-  }
+  const music = musicModule.createMusic({
+    botToken: TELEGRAM_TOKEN,
+    sendText: tgSend,
+    getPromptCache: () => getCache({ namespace: "astroai-music-prompts-" + TELEGRAM_TOKEN.split(":")[0] })
+  });
 
   // ---------- Маршрутизация ----------
   // Private GINT commands never enter the existing forwarding or Wikipedia routes.
@@ -1600,8 +1300,8 @@ export default async function handler(req, res) {
     }
 
     // Режим музыки — проверяем раньше, чтобы /AstroAI Music не ушёл в Wikipedia
-    const music = await handleMusic(update.message);
-    if (music) {
+    const musicHandled = await music.handle(update.message);
+    if (musicHandled) {
       res.status(200).json({ ok: true });
       return;
     }
