@@ -1908,7 +1908,7 @@ export default async function handler(req, res) {
     update.message.chat.type === "private"
   ) {
     const msgText = update.message.text;
-    const isCommand = msgText.indexOf("/") === 0;
+    const isCommand = msgText.replace(/^[\s\p{Cf}]+/u, "").startsWith("/");
     if (!isCommand) {
       const FORWARD_TO = (process.env.FORWARD_TO_CHAT_ID || "").trim();
       if (!FORWARD_TO) {

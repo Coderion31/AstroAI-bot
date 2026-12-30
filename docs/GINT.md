@@ -62,7 +62,7 @@ send `/AstroAI GINT ID_ГРУППЫ ID_УЧАСТНИКА`.
 There is no participant directory, bulk export or risk score.
 Requests are checked against the three verified IDs, enrolled
 group IDs, and current group administrator status. No group reply
-or fallback to group delivery is sent. The report is protected
+or fallback to group delivery is sent. Malformed GINT-prefixed commands are consumed as well and cannot enter generic search or legacy forwarding. The report is protected
 from ordinary Telegram forwarding/saving (screenshots remain possible).
 
 ## Data and limits

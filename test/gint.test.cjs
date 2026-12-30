@@ -126,6 +126,8 @@ test("consume unauthorized, forwarded, edited, group and malformed commands sile
     dm("/AstroAI GINT " + GROUP_A, { sender_chat: { id: GROUP_B } }),
     dm("/AstroAI@anotherbot GINT " + GROUP_A),
     dm("/AstroAI GINT!"),
+    dm("/AstroAI GINTfoo " + GROUP_A),
+    dm(" /AstroAI GINTfoo " + GROUP_A),
     dm("  /AstroAI GINT " + GROUP_A, { from: { id: 987 } })
   ]) assert.equal(await f.gint.handle(msg), true);
   assert.equal(await f.gint.handle(dm("/AstroAI GINT " + GROUP_A), { edited: true }), true);
@@ -262,6 +264,8 @@ test("webhook routes GINT attempts before moderation, forwarding or Wikipedia", 
     await run(dm("/AstroAI GINT " + GROUP_A, { from: { id: 1123 } }));
     await run(dm("/AstroAI GINT " + GROUP_A), true);
     await run(dm(" \u200b/AstroAI GINT " + GROUP_A, { from: { id: 1123 } }));
+    await run(dm(" /AstroAI GINTfoo " + GROUP_A));
+    await run(dm("/AstroAI GINTfoo " + GROUP_A));
     assert.equal(fetchCalls.length, 0);
     await run(dm("/AstroAI GINT " + GROUP_A));
     assert.deepEqual(fetchCalls.map(([url]) => url.split("/").at(-1)),
