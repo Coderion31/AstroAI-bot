@@ -2182,6 +2182,14 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   }
   if (update.edited_message) return res.status(200).json({ ok: true });
+  const shortcut = update.message?.text?.match(/^\/(ai|img|help|settings)(?:@([a-z0-9_]+))?(?=\s|$)/i);
+  if (shortcut) {
+    if (shortcut[2] && shortcut[2].toLowerCase() !== "astroai_1324bot") {
+      return res.status(200).json({ ok: true });
+    }
+    const commands = { ai: "/AstroAI", img: "/AstroAI Pictures", help: "/AstroAI help", settings: "/AstroAI admin" };
+    update.message.text = commands[shortcut[1].toLowerCase()] + update.message.text.slice(shortcut[0].length);
+  }
   if (update.message && await handleMusicSave(update.message)) {
     return res.status(200).json({ ok: true });
   }
