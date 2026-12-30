@@ -1,6 +1,5 @@
 import { getCache, waitUntil } from "@vercel/functions";
 import { clipieConfigured, createClipie } from "../lib/clipie.cjs";
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 
 // ============================================================
 // /AstroAI Calculator: безопасный калькулятор с пошаговым решением
@@ -348,27 +347,6 @@ export default async function handler(req, res) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "GET, POST");
     return res.status(405).json({ ok: false });
-  }
-  // Только короткоживущие данные соединения. Пользовательская сессия хранится на ПК.
-  const deviceHash = process.env.MUSIC_DEVICE_HASH;
-  const relayCache = deviceHash && getCache({ namespace: "xindex-music-" + deviceHash.slice(0, 20) });
-  const deviceHeader = req.headers?.["x-xindex-device"];
-  if (deviceHeader !== undefined) {
-    if (!deviceHash || typeof deviceHeader !== "string" ||
-        createHash("sha256").update(deviceHeader).digest("hex") !== deviceHash) {
-      return res.status(403).json({ ok: false });
-    }
-    const id = req.body?.id;
-    if (!Number.isSafeInteger(id) || id < 1 || typeof req.body.online !== "boolean") {
-      return res.status(400).json({ ok: false });
-    }
-    if (req.body.online) {
-      await relayCache.set("online", id, { ttl: 100 });
-      if (await relayCache.get("online") !== id) return res.status(503).json({ ok: false });
-    } else if (await relayCache.get("online") === id) {
-      await relayCache.delete("online");
-    }
-    return res.status(200).json({ ok: true });
   }
   const secret = process.env.BOT_WEBHOOK_SECRET;
   if (!secret) return res.status(503).json({ ok: false });
@@ -1454,7 +1432,7 @@ export default async function handler(req, res) {
   }
 
   // ---------- /AstroAI Music ----------
-  const MUSIC_PROMPT = "Какой трек найти? Ответь на это сообщение названием или напиши «Исполнитель — название».";
+  const MUSIC_PROMPT = "Название трека?";
   const AUDIO_EXTENSION = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
 
   async function handleMusic(message) {
@@ -1528,52 +1506,6 @@ export default async function handler(req, res) {
     return response.json();
   }
 
-  async function acceptMusicReply(message) {
-    const reply = message.reply_to_message;
-    const job = reply?.text?.match(/^\/xfind ([a-f0-9]{32})\n/);
-    if (!job || !relayCache || message.chat.type !== "private" ||
-        String(reply.from?.id) !== TELEGRAM_TOKEN.split(":")[0]) return;
-    const key = "task-" + job[1];
-    const expected = await relayCache.get(key);
-    if (!expected || expected !== message.from?.id || message.chat.id !== expected) return;
-
-    let tracks;
-    try {
-      tracks = JSON.parse(message.text.slice(8));
-    } catch {
-      return;
-    }
-    if (!Array.isArray(tracks)) return;
-    const valid = tracks.filter(item => item && typeof item.channel === "string" &&
-      /^[a-zA-Z]\w{3,31}$/.test(item.channel) && Number.isSafeInteger(item.id) && item.id > 0 &&
-      typeof item.label === "string" && item.label.trim()).slice(0, 5);
-    await relayCache.set("answer-" + job[1], valid, { ttl: 30 });
-    await relayCache.delete(key);
-  }
-
-  async function requestAccountTracks(task) {
-    if (!relayCache) return [];
-    const relayId = await relayCache.get("online");
-    if (!Number.isSafeInteger(relayId) || relayId <= 0) return [];
-    const nonce = randomBytes(16).toString("hex");
-    await relayCache.set("task-" + nonce, relayId, { ttl: 30 });
-    const queued = await telegramMusicRequest("sendMessage", {
-      chat_id: relayId, disable_notification: true,
-      text: "/xfind " + nonce + "\n" + JSON.stringify(task),
-      link_preview_options: { is_disabled: true }
-    });
-    if (!queued?.ok) return [];
-    const deadline = Date.now() + 18000;
-    while (Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 750));
-      const answer = await relayCache.get("answer-" + nonce);
-      if (Array.isArray(answer)) {
-        return task.channel ? answer.filter(item => item.channel.toLowerCase() === task.channel.toLowerCase()) : answer;
-      }
-    }
-    return [];
-  }
-
   function trackText(value) {
     const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
     return value.replace(/<[^>]*>/g, "").replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (_, code) => {
@@ -1636,139 +1568,45 @@ export default async function handler(req, res) {
     return query.full.split(" ").every(word => words.has(word)) ? 1 : 0;
   }
 
-  async function searchPublicTelegram(query, title, source) {
-    const defaults = ["Yenglish", "linguahost", "miandandy", "miyagi_and", "brasilphonk", "brazilian_phonk", "phonk_trap", "krasherphonk"];
-    const configured = (process.env.MUSIC_TELEGRAM_CHANNELS || "").split(/[\s,]+/)
-      .map(value => value.replace(/^@/, "")).filter(value => /^[a-zA-Z]\w{3,31}$/.test(value));
-    const channels = source ? [source] : [...new Set([...configured, ...defaults])].slice(0, 16);
+  function configuredMusicChannels(value) {
+    return (value || "").split(/[\s,]+/).map(channel => channel.replace(/^@/, "").toLowerCase())
+      .filter(channel => /^[a-z]\w{3,31}$/.test(channel));
+  }
+
+  async function searchPublicTelegram(query, title, source, audioChannels) {
+    const defaults = ["yenglish", "linguahost", "miandandy", "miyagi_and", "brasilphonk", "brazilian_phonk", "phonk_trap", "krasherphonk"];
+    const configured = configuredMusicChannels(process.env.MUSIC_TELEGRAM_CHANNELS);
+    const channels = source ? [source] : [...new Set([...audioChannels, ...configured, ...defaults])].slice(0, 16);
     const pages = await Promise.allSettled(channels.map(channel => searchTelegramChannel(channel, title, query)));
     const tracks = pages.flatMap(page => page.status === "fulfilled" ? page.value : [])
       .map(track => ({ ...track, score: telegramScore(query, track) }))
       .filter(track => track.score >= 2).sort((a, b) => b.score - a.score);
-    const matches = new Map(tracks.map(track => [
-      track.page, { channel: track.channel, id: track.messageId, label: [track.artist, track.title].filter(Boolean).join(" — ") }
-    ]));
-    return { tracks: [...matches.values()].slice(0, 5), available: pages.some(page => page.status === "fulfilled") };
-  }
-
-  function musicLibraryStorage() {
-    // Состояние бота может лежать в публичном репозитории. Названия и file_id шифруются.
-    const key = createHash("sha256").update("XINDEX music library v1\0").update(TELEGRAM_TOKEN).digest();
-    const scope = createHmac("sha256", key).update(String(chatId)).digest("hex");
-    return { key, scope, url: new URL("music-" + scope + ".json", stateUrl).href };
-  }
-
-  async function readMusicLibrary(storage) {
-    const response = await fetch(storage.url, { headers: stateHeaders, signal: AbortSignal.timeout(4500) });
-    if (response.status === 404) return { tracks: [], sha: undefined };
-    if (!response.ok) throw new Error("Cannot read music library: HTTP " + response.status);
-    const file = await response.json();
-    if (!file.sha || typeof file.content !== "string") throw new Error("Invalid music library response");
-
-    const encrypted = Buffer.from(JSON.parse(b64dec(file.content)).encrypted, "base64");
-    const decipher = createDecipheriv("aes-256-gcm", storage.key, encrypted.subarray(0, 12));
-    decipher.setAAD(Buffer.from(storage.scope));
-    decipher.setAuthTag(encrypted.subarray(12, 28));
-    const tracks = JSON.parse(Buffer.concat([decipher.update(encrypted.subarray(28)), decipher.final()]).toString("utf8"));
-    if (!Array.isArray(tracks)) throw new Error("Invalid music library");
-    return { tracks, sha: file.sha };
-  }
-
-  async function writeMusicLibrary(storage, tracks, sha) {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", storage.key, iv);
-    cipher.setAAD(Buffer.from(storage.scope));
-    const encryptedTracks = Buffer.concat([cipher.update(JSON.stringify(tracks), "utf8"), cipher.final()]);
-    const encrypted = Buffer.concat([iv, cipher.getAuthTag(), encryptedTracks]).toString("base64");
-    return fetch(storage.url, {
-      method: "PUT",
-      headers: { ...stateHeaders, "Content-Type": "application/json" },
-      body: JSON.stringify({ message: "Update music library", content: b64enc(JSON.stringify({ encrypted })), sha }),
-      signal: AbortSignal.timeout(5000)
-    });
-  }
-
-  async function storeMusicFile(track) {
-    const storage = musicLibraryStorage();
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const library = await readMusicLibrary(storage);
-      const index = library.tracks.findIndex(item =>
-        musicKey(item.artist) === musicKey(track.artist) && musicKey(item.title) === musicKey(track.title));
-      if (index >= 0) {
-        library.tracks[index] = track;
-      } else {
-        if (library.tracks.length >= 200) return "full";
-        library.tracks.push(track);
-      }
-      const response = await writeMusicLibrary(storage, library.tracks, library.sha);
-      if (response.ok) return "saved";
-      if (response.status !== 409 && !(response.status === 422 && !library.sha)) break;
-    }
-    return "failed";
-  }
-
-  async function handleMusicSave(message) {
-    const input = (message.text || message.caption || "").trim();
-    const command = input.match(/^\/music_save(?:@\w+)?(?:\s+([\s\S]+))?$/i);
-    if (!command) return false;
-
-    const thread = message.is_topic_message ? message.message_thread_id : undefined;
-    const say = async text => {
-      await tgSend({ text, message_thread_id: thread });
-      return true;
+    return {
+      tracks: [...new Map(tracks.map(track => [track.page, track])).values()],
+      available: pages.some(page => page.status === "fulfilled")
     };
-    if (message.chat.type !== "private" && !await isChatAdmin(chatId, message.from?.id)) {
-      return say("Добавлять музыку в библиотеку группы могут администраторы.");
-    }
-
-    const attachment = message.audio || message.document ? message : message.reply_to_message;
-    const audio = attachment?.audio;
-    const document = attachment?.document;
-    const file = audio || (AUDIO_EXTENSION.test(document?.file_name || "") ? document : null);
-    if (!file?.file_id) {
-      return say("Перешли в этот чат аудиофайл и ответь на него: <code>/music_save Исполнитель — Название</code>.");
-    }
-    if (attachment.has_protected_content) {
-      return say("Для этого файла отключена пересылка.");
-    }
-
-    const filename = file.file_name?.replace(AUDIO_EXTENSION, "").trim() || "";
-    const metadata = command[1]?.trim() || audio?.title?.trim() || filename;
-    const [credit, name] = metadata.split(/(?:\s+-\s+|\s*[–—]\s*)(.+)/s);
-    const artist = (name ? credit : (audio?.performer || "")).trim().slice(0, 100);
-    const title = (name || metadata).trim().slice(0, 160);
-    if (!musicKey(title)) {
-      return say("Укажи название после команды <code>/music_save Исполнитель — Название</code>.");
-    }
-
-    const result = await storeMusicFile({ artist, title, fileId: file.file_id, kind: audio ? "audio" : "document" })
-      .catch(() => "failed");
-    if (result === "full") return say("В библиотеке этого чата уже 200 треков.");
-    if (result !== "saved") return say("Не удалось сохранить аудио в библиотеке. Попробуй ещё раз.");
-    return say("🎵 Сохранил в этом чате <b>" + escapeHtml([artist, title].filter(Boolean).join(" — ")) +
-      "</b>. Чтобы получить файл, напиши <code>/AstroAI Music " + escapeHtml([artist, title].filter(Boolean).join(" — ")) + "</code>.");
   }
 
-  async function sendMusicFromLibrary(query, fields) {
-    const { tracks } = await readMusicLibrary(musicLibraryStorage());
-    const matches = tracks.map(track => ({ track, score: trackMatch(query, track) }))
-      .filter(match => match.score > 0).sort((a, b) => b.score - a.score);
-    if (!matches.length) return false;
-
-    const best = matches.filter(match => match.score === matches[0].score);
-    if (!query.artist && best.length > 1 && best[0].score === 2) {
-      const artists = best.slice(0, 5).map(({ track }) => escapeHtml(track.artist || "исполнитель не указан"));
-      await tgSend({ text: "В библиотеке есть несколько треков с таким названием. Уточни исполнителя.\n" +
-        artists.join(", "), ...fields });
-      return true;
+  async function sendApprovedTelegramAudio(tracks, audioChannels, fields) {
+    const candidates = tracks.filter(track => audioChannels.has(track.channel.toLowerCase()));
+    const checked = new Map();
+    for (const track of candidates.slice(0, 3)) {
+      if (!checked.has(track.channel)) {
+        const response = await telegramMusicRequest("getChat", { chat_id: "@" + track.channel }).catch(() => null);
+        const channel = response?.result;
+        checked.set(track.channel, response?.ok && channel?.type === "channel" &&
+          channel.username?.toLowerCase() === track.channel.toLowerCase() &&
+          !channel.has_protected_content && Number.isSafeInteger(channel.id) ? channel.id : null);
+      }
+      const fromChatId = checked.get(track.channel);
+      if (fromChatId === null) continue;
+      const copied = await telegramMusicRequest("copyMessage", {
+        ...fields, from_chat_id: fromChatId, message_id: track.messageId,
+        caption: [track.artist, track.title].filter(Boolean).join(" — ").slice(0, 180)
+      }).catch(() => null);
+      if (copied?.ok) return true;
     }
-
-    const track = best[0].track;
-    const result = track.kind === "audio"
-      ? await telegramMusicRequest("sendAudio", { ...fields, audio: track.fileId, title: track.title.slice(0, 100), performer: track.artist || undefined })
-      : await telegramMusicRequest("sendDocument", { ...fields, document: track.fileId });
-    if (!result?.ok) throw new Error("Telegram rejected the music library file");
-    return true;
+    return false;
   }
 
   async function sendAudioByName(input, fields) {
@@ -1785,34 +1623,33 @@ export default async function handler(req, res) {
     if (!query.title || name.length > 200 || (input.startsWith("@") && !source)) {
       return say("Укажи название трека и, если знаешь, исполнителя. До 200 символов.");
     }
-    if (!source && await sendMusicFromLibrary(query, fields).catch(() => false)) return;
-    const channel = source?.[1];
-    const publicSearch = searchPublicTelegram(query, title || name, channel)
-      .catch(() => ({ tracks: [], available: false }));
-    const relay = await requestAccountTracks({ name, channel }).catch(() => []);
-    const visible = relay.length ? { tracks: relay, available: true } : await publicSearch;
-    if (visible.tracks.length) {
-      const links = visible.tracks.map(track => {
-        const url = "https://t.me/" + track.channel + "/" + track.id;
-        return '<a href="' + url + '">' + escapeHtml(track.label.slice(0, 100)) + '</a>';
-      });
-      return tgSend({
-        ...fields, text: "Нашёл в Telegram:\n" + links.join("\n"),
-        link_preview_options: { is_disabled: true }
-      });
+    const audioChannels = new Set(configuredMusicChannels(process.env.MUSIC_AUDIO_CHANNELS));
+    const visible = await searchPublicTelegram(query, title || name, source?.[1]?.toLowerCase(), audioChannels);
+    if (!visible.tracks.length) {
+      return say(visible.available
+        ? "Точного совпадения в доступных результатах Telegram нет. Уточни исполнителя или укажи @канал."
+        : "Поиск в Telegram сейчас недоступен. Попробуй позже.");
     }
-    return say(visible.available
-      ? "Точного совпадения в доступных результатах Telegram нет. Уточни исполнителя или укажи @канал."
-      : "Поиск в Telegram сейчас недоступен. Попробуй позже.");
+
+    const best = visible.tracks.filter(track => track.score === visible.tracks[0].score);
+    const versions = new Set(best.map(track => musicKey(track.artist) + "|" + musicKey(track.title)));
+    if (versions.size === 1 && await sendApprovedTelegramAudio(best, audioChannels, fields)) return;
+
+    const links = best.slice(0, 5).map(track => {
+      const label = [track.artist, track.title].filter(Boolean).join(" — ");
+      return '<a href="' + track.page + '">' + escapeHtml(label.slice(0, 100)) + '</a>';
+    });
+    const heading = versions.size > 1
+      ? "Нашёл несколько совпадений. Уточни исполнителя:"
+      : "Нашёл публикацию в Telegram:";
+    return tgSend({
+      ...fields, text: heading + "\n" + links.join("\n"),
+      link_preview_options: { is_disabled: true }
+    });
   }
 
   // ---------- Маршрутизация ----------
   let text = "";
-  if (update.message?.chat?.type === "private" && update.message.reply_to_message?.text?.startsWith("/xfind ") &&
-      (update.message.audio || update.message.text?.startsWith("/xmusic"))) {
-    await acceptMusicReply(update.message);
-    return res.status(200).json({ ok: true });
-  }
   if (update.callback_query?.data?.startsWith("clp:")) {
     await clipieMedia().callback(update.callback_query);
     return res.status(200).json({ ok: true });
@@ -1830,9 +1667,6 @@ export default async function handler(req, res) {
   if (update.edited_message) return res.status(200).json({ ok: true });
   // Старые команды не должны попадать в общий ответ со справкой.
   if (/^\s*\/novaai(?=\s|@|$)/i.test(update.message?.text ?? update.message?.caption ?? "")) {
-    return res.status(200).json({ ok: true });
-  }
-  if (update.message && await handleMusicSave(update.message)) {
     return res.status(200).json({ ok: true });
   }
   if (update.message?.caption && await handleEdit(update.message)) {
