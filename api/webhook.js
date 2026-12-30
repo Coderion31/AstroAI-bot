@@ -388,6 +388,15 @@ export default async function handler(req, res) {
 
   const gint = gintModule.createGint({
     isChatAdmin,
+    async deletePrivateCommand(userId, messageId) {
+      // Only called for the allowlisted user's own credential-bearing DM.
+      await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/deleteMessage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: userId, message_id: messageId }),
+        signal: AbortSignal.timeout(2000)
+      }).catch(() => null);
+    },
     async sendPrivate(userId, text) {
       try {
         const response = await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/sendMessage", {
@@ -1814,8 +1823,8 @@ export default async function handler(req, res) {
   const gintHandled = gintMessage && await gint.handle(gintMessage, { edited: Boolean(update.edited_message) });
   // A malformed group command with free text must not bypass ordinary ad moderation.
   if (gintHandled && (gintMessage.chat?.type === "private" ||
-      /^\/astroai(?:@[a-z0-9_]+)?\s+gint(?:\s+-\d+(?:\s+\d+)?)?\s*$/i.test(
-        gintMessage.text.replace(/^[\s\p{Cf}]+/u, "")))) {
+      /^\/astroai(?:@[a-z0-9_]+)?\s+gint(?:\s+-\d+(?:\s+\d+)?)?(?:\s+[A-Za-z0-9_-]{1,128})?\s*$/i.test(
+        (gintMessage.text ?? gintMessage.caption).replace(/^[\s\p{Cf}]+/u, "")))) {
     return res.status(200).json({ ok: true });
   }
   if (update.message?.new_chat_members) await gint.observeJoins(update.message);
@@ -1825,7 +1834,8 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   }
   const incomingMessage = update.edited_message || update.message;
-  const moderated = incomingMessage && await runModeration(incomingMessage).catch(error => {
+  const moderationMessage = gintHandled && incomingMessage ? gintModule.maskGroupPassword(incomingMessage) : incomingMessage;
+  const moderated = moderationMessage && await runModeration(moderationMessage).catch(error => {
     if (!(error instanceof BotStateError)) throw error;
     console.warn(error.message);
     return false;
