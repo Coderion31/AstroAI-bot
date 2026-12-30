@@ -1,6 +1,7 @@
 import { getCache, waitUntil } from "@vercel/functions";
 import { clipieConfigured, createClipie } from "../lib/clipie.cjs";
 import jukeboxCatalog from "../lib/jukebox-catalog.cjs";
+import gintModule from "../lib/gint.cjs";
 
 // ============================================================
 // /AstroAI Calculator: безопасный калькулятор с пошаговым решением
@@ -384,6 +385,27 @@ export default async function handler(req, res) {
     });
     return r.json();
   }
+
+  const gint = gintModule.createGint({
+    isChatAdmin,
+    async sendPrivate(userId, text) {
+      try {
+        const response = await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/sendMessage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ chat_id: userId, text, protect_content: true,
+            link_preview_options: { is_disabled: true } }),
+          signal: AbortSignal.timeout(3000)
+        });
+        if (!response.ok || !(await response.json()).ok) {
+          console.warn("GINT private delivery unavailable");
+        }
+      } catch {
+        console.warn("GINT private delivery unavailable");
+      }
+    },
+    onError: message => console.warn(message)
+  });
 
   // ---------- /AstroAI Calculator <пример> : калькулятор с пошаговым решением ----------
   async function handleCalc(message) {
@@ -934,11 +956,12 @@ export default async function handler(req, res) {
       const r = await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/getChatAdministrators", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chat_id: chatId })
+        body: JSON.stringify({ chat_id: chatId }),
+        signal: AbortSignal.timeout(3000)
       }).catch(function () { return null; });
-      if (!r) return null;
+      if (!r?.ok) return null;
       const j = await r.json().catch(function () { return null; });
-      if (j && j.ok && j.result) {
+      if (j && j.ok && Array.isArray(j.result)) {
         return j.result.some(function (a) { return a && a.user && String(a.user.id) === String(userId); });
       }
       return null;
@@ -1286,20 +1309,24 @@ export default async function handler(req, res) {
     const user = message.from;
     const result = await recordAdStrike(st, chatId, user.id, message);
     if (!result) return false;
-    await deleteModeratedMessage(chatId, message.message_id);
+    if (await deleteModeratedMessage(chatId, message.message_id)) {
+      await gint.recordAction(message, "ad_removed");
+    }
     if (result.duplicate) return true;
 
     const thread = message.is_topic_message ? message.message_thread_id : undefined;
     const notify = text => tgSend({ text, message_thread_id: thread }).catch(() => null);
     const mention = '<a href="tg://user?id=' + user.id + '">' + escapeHtml(user.first_name || String(user.id)) + '</a>';
     if (result.count === 1) {
-      await notify("⚠️ " + mention + ", предупреждение за рекламу (" + reason + "). За повтор — мут на 3 часа.");
+      const warning = await notify("⚠️ " + mention + ", предупреждение за рекламу (" + reason + "). За повтор — мут на 3 часа.");
+      if (warning?.ok) await gint.recordAction(message, "ad_warning");
       return true;
     }
 
     const mute = result.count === 2;
     if (mute && message.chat.type !== "supergroup") {
-      await notify("⚠️ " + mention + ", второе нарушение за рекламу. Telegram позволяет выдать трёхчасовой мут в супергруппе.");
+      const warning = await notify("⚠️ " + mention + ", второе нарушение за рекламу. Telegram позволяет выдать трёхчасовой мут в супергруппе.");
+      if (warning?.ok) await gint.recordAction(message, "ad_warning");
       return true;
     }
 
@@ -1311,6 +1338,7 @@ export default async function handler(req, res) {
       return true;
     }
 
+    await gint.recordAction(message, mute ? "ad_mute" : "ad_ban");
     await notify(mute
       ? "🔇 " + mention + ", повторная реклама. Мут на 3 часа. Следующее нарушение — бессрочный бан."
       : "🚫 " + mention + ", третье нарушение за рекламу. Бан бессрочный.");
@@ -1318,12 +1346,13 @@ export default async function handler(req, res) {
   }
 
   async function deleteModeratedMessage(chatId, messageId) {
-    if (!messageId) return;
-    await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/deleteMessage", {
+    if (!messageId) return false;
+    const response = await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/deleteMessage", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ chat_id: chatId, message_id: messageId })
     }).catch(() => null);
+    return Boolean(response?.ok && (await response.json().catch(() => null))?.ok);
   }
 
   async function runModeration(message) {
@@ -1348,7 +1377,9 @@ export default async function handler(req, res) {
     const reference = message.media_group_id ? "album:" + message.media_group_id : "msg:" + message.message_id;
     const recent = us.recentWords || [];
     if (recent.includes(reference)) {
-      await deleteModeratedMessage(chatId, message.message_id);
+      if (await deleteModeratedMessage(chatId, message.message_id)) {
+        await gint.recordAction(message, "word_removed");
+      }
       return true;
     }
     us.recentWords = [...recent.slice(-29), reference];
@@ -1369,10 +1400,11 @@ export default async function handler(req, res) {
 
     if (isWarningOnly) {
       const nextLabel = MOD_PENALTIES[0].label;
-      await tgSend({
+      const warning = await tgSend({
         text: "⚠️ <b>" + escapeHtml(firstName) + "</b>, это предупреждение <b>" + warnCount + "</b> за слово «" + escapeHtml(bad) + "».\n" +
           (warnCount === 1 ? "Будь внимательнее." : "Следующее нарушение — " + nextLabel + ".")
       }).catch(function () { return null; });
+      if (warning?.ok) await gint.recordAction(message, "word_warning");
     } else if (penalty && penalty.type === "mute") {
       const until = Math.floor(Date.now() / 1000) + penalty.hours * 3600;
       const action = await tgRestrict(chatId, from.id, until);
@@ -1380,6 +1412,7 @@ export default async function handler(req, res) {
         await tgSend({ text: "Не удалось применить наказание. Проверь права бота в группе." });
         return true;
       }
+      await gint.recordAction(message, "word_mute");
       await tgSend({
         text: "🔇 <b>" + escapeHtml(firstName) + "</b>, ты получил " + penalty.label + " за слово «" + escapeHtml(bad) + "» (нарушение №" + warnCount + ")."
       }).catch(function () { return null; });
@@ -1390,12 +1423,15 @@ export default async function handler(req, res) {
         await tgSend({ text: "Не удалось применить наказание. Проверь права бота в группе." });
         return true;
       }
+      await gint.recordAction(message, "word_ban");
       await tgSend({
         text: "🚫 <b>" + escapeHtml(firstName) + "</b> получает " + penalty.label + " за слово «" + escapeHtml(bad) + "» (нарушение №" + warnCount + ")."
       }).catch(function () { return null; });
     }
 
-    await deleteModeratedMessage(chatId, message.message_id);
+    if (await deleteModeratedMessage(chatId, message.message_id)) {
+      await gint.recordAction(message, "word_removed");
+    }
 
     return true;
   }
@@ -1773,6 +1809,12 @@ export default async function handler(req, res) {
   }
 
   // ---------- Маршрутизация ----------
+  // GINT commands must never enter moderation, Wikipedia or DM forwarding.
+  if ((update.message && await gint.handle(update.message)) ||
+      (update.edited_message && await gint.handle(update.edited_message, { edited: true }))) {
+    return res.status(200).json({ ok: true });
+  }
+  if (update.message?.new_chat_members) await gint.observeJoins(update.message);
   let text = "";
   if (update.callback_query?.data?.startsWith("clp:")) {
     await clipieMedia().callback(update.callback_query);
