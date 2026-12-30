@@ -2183,6 +2183,10 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   }
   if (update.edited_message) return res.status(200).json({ ok: true });
+  // Старые команды не должны попадать в общий ответ со справкой.
+  if (/^\s*\/novaai(?=\s|@|$)/i.test(update.message?.text ?? update.message?.caption ?? "")) {
+    return res.status(200).json({ ok: true });
+  }
   if (update.message && await handleMusicSave(update.message)) {
     return res.status(200).json({ ok: true });
   }
