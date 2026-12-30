@@ -92,7 +92,7 @@ class App:
         secret = ttk.Entry(self.frame, show="•")
         secret.pack(fill="x", ipady=4)
         self.label("Сессия хранится на этом ПК под защитой Windows. После входа приложение подключится к @"
-                   + BOT + " и будет передавать ему найденные публичные аудиозаписи. Поиск за Stars отключён.", 10)
+                   + BOT + " и будет передавать ему ссылки на публичные аудиозаписи. Поиск за Stars отключён.", 10)
 
         def start():
             number, api_hash = api.get().strip(), secret.get().strip()
