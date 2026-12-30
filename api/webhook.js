@@ -1433,7 +1433,7 @@ export default async function handler(req, res) {
   }
 
   // ---------- /AstroAI Music ----------
-  const MUSIC_PROMPT = "Название трека?";
+  const MUSIC_PROMPT = "Название Трека?";
   const AUDIO_EXTENSION = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
 
   async function handleMusic(message) {
@@ -1449,7 +1449,7 @@ export default async function handler(req, res) {
     };
     const botId = TELEGRAM_TOKEN.split(":")[0];
     const prompt = message.reply_to_message;
-    const isPrompt = String(prompt?.from?.id) === botId && prompt.text === MUSIC_PROMPT;
+    const isPrompt = String(prompt?.from?.id) === botId && prompt.text?.toLowerCase() === MUSIC_PROMPT.toLowerCase();
     const owner = message.from?.id;
     const canAsk = Number.isSafeInteger(owner) && !message.sender_chat;
     const cache = getCache({ namespace: "astroai-music-prompts-" + botId });
