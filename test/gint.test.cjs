@@ -16,8 +16,8 @@ const CONFIG = {
   GINT_ACTIVATED_AT: String(FIXED - 60),
   GINT_ALLOWED_USER_IDS: [VIEWER, 1234567891, 1234567892].join(","),
   GINT_ENABLED_CHAT_IDS: [GROUP_A, GROUP_B].join(","),
-  GINT_REDIS_REST_TOKEN: "synthetic-token",
-  GINT_REDIS_REST_URL: "https://synthetic.upstash.io",
+  GINT_KV_REST_API_TOKEN: "synthetic-token",
+  GINT_KV_REST_API_URL: "https://synthetic.upstash.io",
   GINT_HMAC_KEY: "0123456789abcdef".repeat(4)
 };
 const fakeNotice = "fixture-secret-text"; // synthetic, never from a chat
@@ -102,8 +102,12 @@ test("GINT disabled on absent/malformed config and non-production environments",
     { GINT_ALLOWED_USER_IDS: "123,1234,@name" },
     { GINT_ALLOWED_USER_IDS: "123,1234" },
     { GINT_ENABLED_CHAT_IDS: "1234" },
-    { GINT_REDIS_REST_TOKEN: "" }, { GINT_REDIS_REST_URL: "https://example.com" },
-    { GINT_REDIS_REST_URL: "https://synthetic.upstash.io?token=bad" },
+    { GINT_KV_REST_API_TOKEN: "" }, { GINT_KV_REST_API_URL: "https://example.com" },
+    { GINT_KV_REST_API_URL: "", GINT_KV_REST_API_TOKEN: "",
+      KV_REST_API_URL: "https://synthetic.upstash.io", KV_REST_API_TOKEN: "synthetic-token",
+      UPSTASH_REDIS_REST_URL: "https://synthetic.upstash.io", UPSTASH_REDIS_REST_TOKEN: "synthetic-token",
+      GINT_REDIS_REST_URL: "https://synthetic.upstash.io", GINT_REDIS_REST_TOKEN: "synthetic-token" },
+    { GINT_KV_REST_API_URL: "https://synthetic.upstash.io?token=bad" },
     { GINT_HMAC_KEY: "" }
   ]) {
     const f = fixture(bad);

@@ -42,13 +42,13 @@ Before activating:
 | GINT_ACTIVATED_AT | Unix timestamp in seconds, set no earlier than the notice to every configured group |
 | GINT_ALLOWED_USER_IDS | exactly three distinct positive numeric Telegram IDs, comma-separated |
 | GINT_ENABLED_CHAT_IDS | between one and ten distinct negative group IDs, comma-separated |
-| GINT_REDIS_REST_URL | dedicated Upstash HTTPS REST endpoint |
-| GINT_REDIS_REST_TOKEN | dedicated authenticated Redis REST token |
+| GINT_KV_REST_API_URL | dedicated Upstash HTTPS REST endpoint |
+| GINT_KV_REST_API_TOKEN | dedicated authenticated Redis REST token |
 | GINT_HMAC_KEY | 32 random bytes, hex-encoded (64 hex characters) |
 
 Generate the HMAC secret with a local cryptographically secure random
 generator. Do not share the secret in a public log or chat.
-Missing/invalid configuration disables both recording and reports. The activation timestamp is a lower bound for stored and reported service/message dates; older queued or edited messages are excluded. When adding a group, set the timestamp to the current time after its notice (coverage for earlier groups will also restart).
+The dedicated GINT_KV_REST_API_URL and GINT_KV_REST_API_TOKEN names match a GINT_KV integration prefix. Generic KV_REST_API_*, UPSTASH_REDIS_REST_* or legacy GINT_REDIS_REST_* variables are intentionally not used as a fallback. Missing/invalid configuration disables both recording and reports. The activation timestamp is a lower bound for stored and reported service/message dates; older queued or edited messages are excluded. When adding a group, set the timestamp to the current time after its notice (coverage for earlier groups will also restart).
 Use the same HMAC key throughout the retention window; rotating it
 starts a new namespace.
 
