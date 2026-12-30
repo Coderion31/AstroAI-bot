@@ -406,12 +406,31 @@ export default async function handler(req, res) {
             link_preview_options: { is_disabled: true } }),
           signal: AbortSignal.timeout(3000)
         });
-        if (!response.ok || !(await response.json()).ok) {
-          console.warn("GINT private delivery unavailable");
-        }
+        const result = await response.json();
+        if (response.ok && result?.ok && Number.isSafeInteger(result.result?.message_id)) return result.result.message_id;
+        console.warn("GINT private delivery unavailable");
       } catch {
         console.warn("GINT private delivery unavailable");
       }
+      return null;
+    },
+    async editPrivate(userId, messageId, text, replyMarkup) {
+      // The target message was sent protected; edit never changes its chat or protection.
+      await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/editMessageText", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: userId, message_id: messageId, text,
+          reply_markup: replyMarkup, link_preview_options: { is_disabled: true } }),
+        signal: AbortSignal.timeout(3000)
+      }).catch(() => null);
+    },
+    async answerCallback(queryId, text) {
+      await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/answerCallbackQuery", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ callback_query_id: queryId, ...(text ? { text } : {}) }),
+        signal: AbortSignal.timeout(3000)
+      }).catch(() => null);
     },
     onError: message => console.warn(message)
   });
@@ -1830,6 +1849,9 @@ export default async function handler(req, res) {
   if (update.message?.new_chat_members) await gint.observeJoins(update.message);
   if (!gintHandled && !update.edited_message && update.message) await gint.observeContextSignals(update.message);
   let text = "";
+  if (update.callback_query && await gint.handleCallback(update.callback_query)) {
+    return res.status(200).json({ ok: true });
+  }
   if (update.callback_query?.data?.startsWith("clp:")) {
     await clipieMedia().callback(update.callback_query);
     return res.status(200).json({ ok: true });

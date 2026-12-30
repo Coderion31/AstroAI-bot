@@ -27,6 +27,8 @@ const CONFIG = {
   GINT_ACTIVATED_AT: String(FIXED - 60),
   GINT_ALLOWED_USER_IDS: [VIEWER, 1234567891, 1234567892].join(","),
   GINT_ENABLED_CHAT_IDS: [GROUP_A, GROUP_B].join(","),
+  GINT_GROUP_NOTICES: JSON.stringify({ [GROUP_A]: { moderation: FIXED - 60, label: "Alpha" },
+    [GROUP_B]: { moderation: FIXED - 60, label: "Beta" } }),
   GINT_KV_REST_API_TOKEN: "synthetic-token",
   GINT_KV_REST_API_URL: "https://synthetic.upstash.io",
   GINT_HMAC_KEY: "0123456789abcdef".repeat(4),
@@ -34,13 +36,15 @@ const CONFIG = {
 };
 const fakeNotice = "fixture-secret-text"; // synthetic, never from a chat
 
-function fixture(overrides = {}) {
+function fixture(overrides = {}, { navigation = false } = {}) {
   let seconds = FIXED;
   let admin = true;
   let broken = false;
-  const calls = [], sends = [], checks = [], errors = [], deletions = [];
-  const buckets = new Map(), authAttempts = new Map();
+  const calls = [], sends = [], checks = [], errors = [], deletions = [], edits = [], answers = [];
+  const buckets = new Map(), authAttempts = new Map(), sessions = new Map();
   const env = { ...CONFIG, ...overrides };
+  if ((Object.hasOwn(overrides, "GINT_ENABLED_CHAT_IDS") || Object.hasOwn(overrides, "GINT_ACTIVATED_AT")) &&
+      !Object.hasOwn(overrides, "GINT_GROUP_NOTICES")) delete env.GINT_GROUP_NOTICES;
   const fetchImpl = async (url, opts) => {
     const command = JSON.parse(opts.body);
     assert.equal(url, "https://synthetic.upstash.io/");
@@ -50,11 +54,29 @@ function fixture(overrides = {}) {
     if (broken === true || (typeof broken === "function" && broken(command))) return { ok: false };
     for (const [k, item] of buckets) if (item.expire <= seconds) buckets.delete(k);
     let result;
+    if (command[0] === "SET") {
+      const [, key, raw, ex, ttl, nx] = command;
+      assert.match(key, /^gint:nav:v1:[a-f0-9]{64}$/);
+      assert.equal(ex, "EX"); assert.equal(ttl, 300); assert.equal(nx, "NX");
+      if (sessions.get(key)?.expire <= seconds) sessions.delete(key);
+      if (sessions.has(key)) return { ok: true, json: async () => ({ result: null }) };
+      sessions.set(key, { value: JSON.parse(raw), expire: seconds + ttl });
+      return { ok: true, json: async () => ({ result: "OK" }) };
+    }
     assert.equal(command[0], "EVAL");
     const [, script, keyCount, ...rest] = command;
     const keys = rest.slice(0, keyCount);
     const args = rest.slice(keyCount);
-    if (script.includes("INCR")) {
+    if (script.includes("KEEPTTL")) {
+      assert.equal(keyCount, 1);
+      const [owner, message, max] = args;
+      assert.equal(max, 20);
+      const key = keys[0];
+      if (sessions.get(key)?.expire <= seconds) sessions.delete(key);
+      const item = sessions.get(key);
+      if (!item || item.value.owner !== owner || item.value.message !== message || item.value.refreshes >= max) result = null;
+      else { item.value.refreshes++; result = JSON.stringify(item.value); }
+    } else if (script.includes("INCR")) {
       assert.equal(keyCount, 1);
       const [valid, limit, ttl] = args;
       assert.match(keys[0], /^gint:auth:v1:[a-f0-9]{64}$/);
@@ -101,14 +123,16 @@ function fixture(overrides = {}) {
     isChatAdmin: async (chatId, userId) => {
       checks.push([chatId, userId]);
       if (admin instanceof Error) throw admin;
-      if (typeof admin === "function") return admin();
+      if (typeof admin === "function") return admin(chatId, userId);
       return admin;
     },
-    sendPrivate: async (id, text) => sends.push([id, text]),
+    sendPrivate: async (id, text) => { sends.push([id, text]); return navigation ? 7000 + sends.length : null; },
+    editPrivate: async (id, messageId, text, markup) => edits.push([id, messageId, text, markup]),
+    answerCallback: async (id, text) => answers.push([id, text]),
     deletePrivateCommand: async (id, messageId) => deletions.push([id, messageId]),
     onError: message => errors.push(message)
   });
-  return { gint, calls, sends, checks, errors, deletions, buckets, authAttempts,
+  return { gint, calls, sends, checks, errors, deletions, edits, answers, buckets, authAttempts, sessions,
     setTime: value => { seconds = value; }, setAdmin: value => { admin = value; },
     setBroken: value => { broken = value; } };
 }
@@ -295,8 +319,8 @@ test("one-group password-only syntax, explicit multi-group syntax, no password p
   assert.match(single.calls[1][1], /HVALS/);
   const multi = fixture();
   await multi.gint.handle(dm(command()));
-  assert.match(multi.sends[0][1], /одной команде/);
-  assert.equal(multi.calls.length, 0);
+  assert.match(multi.sends[0][1], /Суммарная статистика доступных групп: 2/);
+  assert.equal(multi.calls.length, 3);
   await multi.gint.handle(dm(command(GROUP_B, SUBJECT)));
   assert.match(multi.sends[1][1], /События участника/);
 });
@@ -473,18 +497,185 @@ test("contextual signal cap and fixed expiry are separate from factual moderatio
   assert.equal(f.buckets.size, 0);
 });
 
+function callback(data, messageId = 7001, userId = VIEWER, chat = { id: userId, type: "private" }) {
+  return { id: "synthetic-callback", data, from: { id: userId }, message: { message_id: messageId, chat } };
+}
+function readCommands(f) { return f.calls.filter(cmd => cmd[0] === "EVAL" && cmd[1].includes("HVALS")); }
+function button(edit, label) {
+  return edit[3].inline_keyboard.flat().find(item => item.text.includes(label));
+}
+
+test("explicit per-group notices: mapping required for multiple groups, each source timestamp independent", async () => {
+  for (const raw of [undefined, "", "{}", "[]", "not-json",
+    JSON.stringify({ [GROUP_A]: { moderation: FIXED - 60 } }),
+    JSON.stringify({ [GROUP_A]: { moderation: FIXED - 60 }, [GROUP_B]: { moderation: FIXED + 1 } }),
+    JSON.stringify({ [GROUP_A]: { moderation: FIXED - 60, signals: FIXED - 61 }, [GROUP_B]: { moderation: FIXED - 60 } }),
+    JSON.stringify({ [GROUP_A]: { moderation: FIXED - 60 }, "-999": { moderation: FIXED - 60 } })]) {
+    const invalid = fixture({ GINT_GROUP_NOTICES: raw });
+    assert.equal(await invalid.gint.recordAction(group(), "ad_removed"), false);
+    await invalid.gint.handle(dm(command()));
+    assert.equal(invalid.calls.length, 0);
+    assert.equal(invalid.sends.length, 0);
+  }
+  const f = fixture({ GINT_GROUP_NOTICES: JSON.stringify({
+    [GROUP_A]: { moderation: FIXED - 60, signals: FIXED - 30, label: "Alpha" },
+    [GROUP_B]: { moderation: FIXED - 10, signals: FIXED - 5, label: "Beta" }
+  }) });
+  assert.equal(await f.gint.recordAction(group({ date: FIXED - 20 }), "ad_removed"), true);
+  assert.equal(await f.gint.recordAction(group({ date: FIXED - 20, chat: { id: GROUP_B, type: "supergroup" } }), "ad_removed"), false);
+  assert.equal(await f.gint.observeContextSignals(group({ date: FIXED - 15, text: "Ты идиот" })), 1);
+  assert.equal(await f.gint.observeContextSignals(group({ date: FIXED - 7, text: "Ты идиот",
+    chat: { id: GROUP_B, type: "supergroup" } })), 0);
+  assert.equal(await f.gint.observeContextSignals(group({ date: FIXED, text: "Ты идиот",
+    chat: { id: GROUP_B, type: "supergroup" } })), 1);
+  await f.gint.handle(dm(command()));
+  assert.match(f.sends[0][1], /Суммарная статистика доступных групп: 2/);
+  assert.match(f.sends[0][1], /Удалённые рекламные публикации: 1/);
+  assert.match(f.sends[0][1], /Групп с отдельным согласием на учёт сигналов: 2 из 2/);
+  assert.match(f.sends[0][1], /Возможные адресные оскорбления: 2/);
+});
+
+test("aggregate excludes unenrolled and non-admin groups before data reads, no individual cross-group menu", async () => {
+  const f = fixture({}, { navigation: true });
+  assert.equal(await f.gint.recordAction(group(), "ad_removed"), true);
+  assert.equal(await f.gint.recordAction(group({ chat: { id: GROUP_B, type: "supergroup" } }), "ad_removed"), true);
+  f.setAdmin(chatId => chatId === GROUP_A);
+  f.calls.length = 0;
+  await f.gint.handle(dm(command()));
+  assert.match(f.sends[0][1], /Суммарная статистика доступных групп: 1/);
+  assert.match(f.sends[0][1], /Удалённые рекламные публикации: 1/);
+  assert.equal(readCommands(f).length, 1);
+  const betaDigest = createHmac("sha256", Buffer.from(CONFIG.GINT_HMAC_KEY, "hex"))
+    .update(JSON.stringify(["chat", GROUP_B])).digest("hex");
+  assert.doesNotMatch(JSON.stringify(readCommands(f)), new RegExp(betaDigest));
+  assert.equal(f.edits.length, 0);
+  assert.doesNotMatch(f.sends[0][1], /Beta/);
+  f.setAdmin(true);
+  await f.gint.handle(dm(command(GROUP_A, SUBJECT)));
+  assert.match(f.sends[1][1], /События участника/);
+  assert.equal(f.edits.length, 0);
+  assert.equal(f.sessions.size, 0);
+  f.setAdmin(false);
+  f.calls.length = 0;
+  await f.gint.handle(dm(command()));
+  assert.equal(f.sends.length, 2);
+  assert.equal(f.calls.length, 0);
+});
+
+test("private inline keyboard switches the same bound report and computes all-group totals", async () => {
+  const f = fixture({}, { navigation: true });
+  await f.gint.recordAction(group(), "ad_removed");
+  await f.gint.recordAction(group({ chat: { id: GROUP_B, type: "supergroup" } }), "ad_removed");
+  await f.gint.recordAction(group({ chat: { id: GROUP_B, type: "supergroup" }, message_id: 1002 }), "ad_removed");
+  await f.gint.handle(dm(command()));
+  assert.equal(f.sends.length, 1);
+  assert.match(f.sends[0][1], /Суммарная статистика доступных групп: 2/);
+  assert.match(f.sends[0][1], /Удалённые рекламные публикации: 3/);
+  assert.equal(f.edits.length, 1);
+  assert.deepEqual(f.edits[0].slice(0, 3), [VIEWER, 7001, f.sends[0][1]]);
+  const alpha = button(f.edits[0], "Alpha"), beta = button(f.edits[0], "Beta"), all = button(f.edits[0], "Все доступные группы");
+  assert.ok(alpha && beta && all);
+  for (const item of [alpha, beta, all]) {
+    assert.ok(Buffer.byteLength(item.callback_data) <= 64);
+    assert.doesNotMatch(item.callback_data, new RegExp(PASSWORD + "|" + Math.abs(GROUP_A) + "|" + Math.abs(GROUP_B)));
+  }
+  const stored = JSON.stringify([...f.sessions.entries()]);
+  assert.doesNotMatch(stored, new RegExp(PASSWORD + "|" + Math.abs(GROUP_A) + "|" + Math.abs(GROUP_B) + "|" + VIEWER));
+  assert.equal(await f.gint.handleCallback(callback(beta.callback_data)), true);
+  assert.equal(f.sends.length, 1);
+  assert.deepEqual(f.edits[1].slice(0, 2), [VIEWER, 7001]);
+  assert.match(f.edits[1][2], /Группа: -1001234567891/);
+  assert.match(f.edits[1][2], /Удалённые рекламные публикации: 2/);
+  assert.equal(f.answers.length, 1);
+  assert.equal(await f.gint.handleCallback(callback(all.callback_data)), true);
+  assert.match(f.edits[2][2], /Суммарная статистика доступных групп: 2/);
+  assert.match(f.edits[2][2], /Удалённые рекламные публикации: 3/);
+  assert.ok(f.edits.every(item => item[2].length <= 4096));
+  assert.equal([...f.sessions.values()][0].expire, FIXED + 300);
+});
+
+test("callbacks fail closed across viewer, message, group, forged selection and expiration", async () => {
+  const f = fixture({}, { navigation: true });
+  await f.gint.handle(dm(command(GROUP_A)));
+  const beta = button(f.edits[0], "Beta");
+  const token = beta.callback_data.split(":")[1];
+  const forged = "gint:" + token + ":" + "f".repeat(24);
+  f.calls.length = 0;
+  for (const attempt of [
+    callback(beta.callback_data, 7001, 1234567891),
+    callback(beta.callback_data, 7002),
+    callback(beta.callback_data, 7001, VIEWER, { id: GROUP_A, type: "supergroup" }),
+    callback(forged),
+    callback("gint:invalid")
+  ]) assert.equal(await f.gint.handleCallback(attempt), true);
+  assert.equal(readCommands(f).length, 0);
+  assert.equal(f.edits.length, 1);
+  assert.equal(f.sends.length, 1);
+  assert.ok(f.answers.every(([, message]) => message.length > 0));
+  f.setTime(FIXED + 300);
+  f.calls.length = 0;
+  await f.gint.handleCallback(callback(beta.callback_data));
+  assert.equal(readCommands(f).length, 0);
+  assert.equal(f.edits.length, 1);
+  assert.match(f.answers.at(-1)[1], /истёк/);
+});
+
+test("callbacks recheck live group administration before and after each read", async () => {
+  const f = fixture({}, { navigation: true });
+  await f.gint.recordAction(group(), "ad_removed");
+  await f.gint.recordAction(group({ chat: { id: GROUP_B, type: "supergroup" } }), "ad_removed");
+  await f.gint.handle(dm(command()));
+  const beta = button(f.edits[0], "Beta"), all = button(f.edits[0], "Все доступные группы");
+  f.setAdmin(id => id === GROUP_A);
+  f.calls.length = 0;
+  await f.gint.handleCallback(callback(beta.callback_data));
+  assert.equal(readCommands(f).length, 0);
+  assert.match(f.edits[1][2], /Доступ к выбранной группе недоступен/);
+  assert.equal(button(f.edits[1], "Beta"), undefined);
+  const counts = new Map();
+  f.setAdmin(id => {
+    counts.set(id, (counts.get(id) || 0) + 1);
+    return id === GROUP_A || counts.get(id) === 1;
+  });
+  f.calls.length = 0;
+  await f.gint.handleCallback(callback(all.callback_data));
+  assert.equal(readCommands(f).length, 2); // B was admin at read, revoked before delivery.
+  assert.match(f.edits[2][2], /Суммарная статистика доступных групп: 1/);
+  assert.match(f.edits[2][2], /Удалённые рекламные публикации: 1/);
+  assert.equal(button(f.edits[2], "Beta"), undefined);
+});
+
+test("navigation refresh quota is atomic and never extends session TTL", async () => {
+  const f = fixture({}, { navigation: true });
+  await f.gint.handle(dm(command(GROUP_A)));
+  const alpha = button(f.edits[0], "Alpha");
+  for (let i = 0; i < 20; i++) {
+    f.setTime(FIXED + i);
+    await f.gint.handleCallback(callback(alpha.callback_data));
+  }
+  assert.equal(f.edits.length, 21);
+  assert.equal([...f.sessions.values()][0].expire, FIXED + 300);
+  f.calls.length = 0;
+  await f.gint.handleCallback(callback(alpha.callback_data));
+  assert.equal(readCommands(f).length, 0);
+  assert.equal(f.edits.length, 21);
+  assert.match(f.answers.at(-1)[1], /истёк/);
+});
+
 test("webhook routes GINT attempts before moderation, forwarding or Wikipedia", async () => {
   const { default: handler } = await import("../api/webhook.js");
   const originalFetch = globalThis.fetch;
   const originalEnv = {};
   const data = { ...CONFIG, TELEGRAM_TOKEN: "test-token", BOT_WEBHOOK_SECRET: "test-secret", VERCEL_ENV: "production",
-    GINT_ENABLED_CHAT_IDS: String(GROUP_A), GINT_CONTEXT_SIGNALS_ACTIVATED_AT: String(Math.floor(Date.now() / 1000) - 60) };
+    GINT_ENABLED_CHAT_IDS: String(GROUP_A), GINT_GROUP_NOTICES: "",
+    GINT_CONTEXT_SIGNALS_ACTIVATED_AT: String(Math.floor(Date.now() / 1000) - 60) };
   for (const [key, val] of Object.entries(data)) {
     originalEnv[key] = process.env[key];
     process.env[key] = val;
   }
   const fetchCalls = [];
   let telegramActionOk = true;
+  let navStored = null;
   globalThis.fetch = async (url, options) => {
     const body = options.body ? JSON.parse(options.body) : null;
     fetchCalls.push([url, body]);
@@ -492,19 +683,40 @@ test("webhook routes GINT attempts before moderation, forwarding or Wikipedia", 
       return { ok: true, json: async () => ({ ok: true, result: [{ user: { id: VIEWER } }] }) };
     }
     if (url === "https://synthetic.upstash.io/") {
+      if (body[0] === "SET") {
+        navStored = JSON.parse(body[2]);
+        return { ok: true, json: async () => ({ result: "OK" }) };
+      }
+      if (body[1].includes("KEEPTTL")) {
+        const valid = navStored && navStored.owner === body[4] && navStored.message === body[5];
+        if (valid) navStored.refreshes++;
+        return { ok: true, json: async () => ({ result: valid ? JSON.stringify(navStored) : null }) };
+      }
       return { ok: true, json: async () => ({ result: body[1].includes("INCR") ? Number(body[4]) : body[1].includes("HEXISTS") ? 1 : [] }) };
     }
     if (url.includes("/contents/state.json")) {
       return { ok: true, json: async () => ({ sha: "fake-sha", content: "e30=" }) };
     }
+    if (url.endsWith("/editMessageText") || url.endsWith("/answerCallbackQuery")) {
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
     if (url.endsWith("/sendMessage") || url.endsWith("/deleteMessage")) {
-      return { ok: telegramActionOk, json: async () => ({ ok: telegramActionOk, result: true }) };
+      return { ok: telegramActionOk, json: async () => ({ ok: telegramActionOk,
+        result: url.endsWith("/sendMessage") ? { message_id: 7001 } : true }) };
     }
     throw new Error("Unexpected synthetic endpoint");
   };
   const run = async (message, edited = false) => {
     const req = { method: "POST", headers: { "x-telegram-bot-api-secret-token": "test-secret" },
       body: { update_id: 1, [edited ? "edited_message" : "message"]: message } };
+    let status;
+    const res = { status(code) { status = code; return this; }, json(value) { return value; } };
+    await handler(req, res);
+    assert.equal(status, 200);
+  };
+  const runCallback = async (query) => {
+    const req = { method: "POST", headers: { "x-telegram-bot-api-secret-token": "test-secret" },
+      body: { update_id: 2, callback_query: query } };
     let status;
     const res = { status(code) { status = code; return this; }, json(value) { return value; } };
     await handler(req, res);
@@ -559,6 +771,32 @@ test("webhook routes GINT attempts before moderation, forwarding or Wikipedia", 
     fetchCalls.length = 0;
     await run(group({ text: undefined, date: currentDate, new_chat_members: [{ id: SUBJECT }] }));
     assert.deepEqual(redisWrites().map(([, body]) => JSON.parse(body[5]).kind), ["join"]);
+    // Real webhook route, multi-group synthetic configuration; no external calls.
+    process.env.GINT_ENABLED_CHAT_IDS = CONFIG.GINT_ENABLED_CHAT_IDS;
+    process.env.GINT_GROUP_NOTICES = CONFIG.GINT_GROUP_NOTICES;
+    telegramActionOk = true;
+    fetchCalls.length = 0;
+    await run(dm(command()));
+    const initial = fetchCalls.find(([url]) => url.endsWith("/sendMessage"))[1];
+    const attached = fetchCalls.find(([url]) => url.endsWith("/editMessageText"))[1];
+    assert.equal(initial.chat_id, VIEWER);
+    assert.equal(initial.protect_content, true);
+    assert.equal(attached.chat_id, VIEWER);
+    assert.equal(attached.message_id, 7001);
+    assert.match(attached.text, /Суммарная статистика доступных групп: 2/);
+    const beta = attached.reply_markup.inline_keyboard.flat().find(x => x.text.includes("Beta"));
+    assert.ok(beta && Buffer.byteLength(beta.callback_data) <= 64);
+    fetchCalls.length = 0;
+    await runCallback(callback(beta.callback_data));
+    const edited = fetchCalls.find(([url]) => url.endsWith("/editMessageText"))[1];
+    assert.equal(edited.chat_id, VIEWER);
+    assert.equal(edited.message_id, 7001);
+    assert.match(edited.text, /Группа: -1001234567891/);
+    assert.ok(fetchCalls.some(([url]) => url.endsWith("/answerCallbackQuery")));
+    assert.ok(!fetchCalls.some(([url]) => url.endsWith("/sendMessage")));
+    fetchCalls.length = 0;
+    await runCallback(callback(beta.callback_data, 7001, VIEWER, { id: GROUP_A, type: "group" }));
+    assert.deepEqual(fetchCalls.map(([url]) => url.split("/").at(-1)), ["answerCallbackQuery"]);
   } finally {
     globalThis.fetch = originalFetch;
     for (const [key, val] of Object.entries(originalEnv)) {
