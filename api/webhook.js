@@ -786,17 +786,18 @@ export default async function handler(req, res) {
   // Текст приветствия / перечня всех функций
   function astroWelcomeText() {
     return (
-      "👋 <b>Привет! Я AstroAI Bot</b> — твой универсальный помощник в Telegram!\n\n" +
-      "Что я умею:\n" +
-      "🎵 <code>/AstroAI Music</code> — поиск треков в Telegram по названию или исполнителю\n" +
-      "🧮 <code>/AstroAI Calculator</code> <i>пример</i> — решу пример с объяснением по шагам (например: /AstroAI Calculator 2+2*2)\n" +
-      "🎨 <code>/AstroAI Pictures</code> <i>опиши</i> — сгенерирую картинку (например: /AstroAI Pictures лес зимой)\n" +
-      "🎬 <code>/AstroAI Video</code> <i>опиши</i> — сгенерирую видео (например: /AstroAI Video закат на море)\n" +
-      "✏️ <code>/AstroAI Edit</code> <i>что изменить</i> — отредактирую приложенное фото (нужно фото + команда)\n" +
-      "📚 <code>/AstroAI</code> <i>вопрос</i> — найду ответ (например: /AstroAI холодная война)\n" +
-      "🛡️ <code>/AstroAI admin</code> — админ-модерация группы (для админов)\n" +
-      "📨 Любое сообщение в личку — перешлю в настроенный чат\n\n" +
-      "Нажми /start или напиши /AstroAI start — и я снова всё расскажу."
+      "👋 <b>Привет! Я бот AstroAI.</b>\n\n" +
+      "Готовые примеры команд. Нажми на команду, чтобы скопировать её целиком.\n\n" +
+      "<code>/start</code> — приветствие и список команд\n" +
+      "<code>/AstroAI Music DJ PESO — MONTAGEM RELAXANTE</code> — найти трек в Telegram\n" +
+      "<code>/AstroAI Calculator (8-3)*4^2</code> — решить пример с объяснением\n" +
+      "<code>/AstroAI Pictures кот в шляпе</code> — создать картинку\n" +
+      "<code>/AstroAI Video закат на море</code> — создать видео\n" +
+      "<code>/AstroAI Edit добавь луну</code> — отредактировать приложенное фото\n" +
+      "<code>/AstroAI Почему небо голубое?</code> — найти ответ в Википедии\n" +
+      "<code>/AstroAI admin</code> — открыть настройки модерации группы\n" +
+      "<code>/forward_info</code> — узнать ID чата для пересылки\n\n" +
+      "📨 Напиши что-нибудь в личку, чтобы переслать сообщение в настроенный чат."
     );
   }
 
@@ -810,7 +811,7 @@ export default async function handler(req, res) {
       return { ok: true };
     }
     if (!query) {
-      await tgSend({ text: "Напиши вопрос после команды.\nПример: /AstroAI холодная война\nА /AstroAI start — приветствие и список функций." });
+      await tgSend({ text: "Напиши вопрос после команды.\nПример: <code>/AstroAI Почему небо голубое?</code>\n<code>/AstroAI help</code> — список команд." });
       return { ok: true };
     }
 
@@ -2314,19 +2315,7 @@ export default async function handler(req, res) {
     ]);
     return res.status(200).json({ ok: true });
   } else if (update.message && update.message.text) {
-    text =
-      "Привет! Я бот AstroAI.\n\n" +
-      "Команды:\n" +
-      "/start — приветствие и список команд\n" +
-      "/AstroAI Music — найти трек в Telegram\n" +
-      "/AstroAI Calculator &lt;пример&gt; — решить пример с объяснением (например: /AstroAI Calculator (8-3)*4^2)\n" +
-      "/AstroAI Pictures &lt;опиши&gt; — сгенерировать картинку (например: /AstroAI Pictures кот в шляпе)\n" +
-      "/AstroAI Video &lt;опиши&gt; — сгенерировать видео (например: /AstroAI Video закат на море)\n" +
-      "/AstroAI Edit &lt;что изменить&gt; — отредактировать приложенную картинку\n" +
-      "/AstroAI &lt;вопрос&gt; — я найду ответ\n" +
-      "/AstroAI admin — админ-модерация группы (для админов)\n" +
-      "/forward_info — узнать ID группы/канала для пересылки\n\n" +
-      "Напиши что-нибудь в личку — перешлю твоё сообщение в группу/канал.";
+    text = astroWelcomeText();
   } else {
     res.status(200).json({ ok: true });
     return;
