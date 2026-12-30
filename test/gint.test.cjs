@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { createHmac } = require("node:crypto");
 const { createGint, maskGroupPassword } = require("../lib/gint.cjs");
+const { contextualSignals } = require("../lib/gint-signals.cjs");
 
 const DAY = 86400;
 const GROUP_A = -1001234567890;
@@ -349,11 +350,135 @@ test("redact only password-shaped tokens and overlapping entities in malformed g
   assert.equal(captionResult.caption_entities.length, 1);
 });
 
+test("contextual rules recognize only concrete message-level evidence", () => {
+  const cases = [
+    ["Продаю велосипед 1000 руб", ["ad_signal"]],
+    ["Подписывайтесь на наш канал https://t.me/example", ["ad_signal"]],
+    ["Подписывайтесь на наш канал https://t.me/example https://t.me/example https://t.me/example", ["ad_signal", "spam_signal"]],
+    ["Введи пароль на сайте https://example.test/", ["url_credential_signal"]],
+    ["Проверь https://user@example.test/", ["url_userinfo_signal"]],
+    ["Я тебя убью завтра", ["threat_signal"]],
+    ["Ударю тебя", ["threat_signal"]],
+    ["Ты полный идиот!", ["insult_signal"]]
+  ];
+  for (const [text, expected] of cases) assert.deepEqual(contextualSignals({ text }), expected);
+  const text = "Введи пароль здесь";
+  assert.deepEqual(contextualSignals({ text, entities: [
+    { type: "text_link", offset: text.indexOf("здесь"), length: 5, url: "https://example.test/" }
+  ] }), ["url_credential_signal"]);
+});
+
+test("contextual rules skip ordinary profanity, quoted speech, negation, questions and bare URLs", () => {
+  for (const text of [
+    "Спасибо", "Блять, как же всё трудно", "Идиот", "Ты не идиот", "Ты идиот?",
+    "Я тебя не убью", "Он сказал: «Я тебя убью»", '"Я тебя убью"', "Я тебя убью в игре",
+    "Я тебя убью — это шутка", "Я не буду тебя бить", "В фильме я тебя убью",
+    "Кто знает где купить велосипед за 1000 руб?", "Не продаю велосипед за 1000 руб",
+    "Это пример рекламы: продаю велосипед за 1000 руб", "Не переходите https://user@example.test/",
+    "Не вводите пароль на https://example.test/", "Никому не сообщайте код из смс https://example.test/",
+    "Ниже три ссылки https://example.test/ https://example.test/ https://example.test/",
+    "Обычная ссылка https://unverified-domain.test/", "/start ты идиот",
+    "> Я тебя убью", "Пример: " + String.fromCharCode(96) + "ты идиот" + String.fromCharCode(96)
+  ]) assert.deepEqual(contextualSignals({ text }), [], text);
+  const quote = "🙂ты идиот";
+  assert.deepEqual(contextualSignals({ text: quote, entities: [
+    { type: "blockquote", offset: 2, length: quote.length - 2 }
+  ] }), []);
+  assert.deepEqual(contextualSignals({ text: "Ты идиот", entities: [{ type: "code", offset: 0, length: 8 }] }), []);
+  assert.deepEqual(contextualSignals({ text: "Ты идиот", entities: [{ type: "blockquote", offset: -1, length: 9 }] }), []);
+});
+
+test("contextual observer is disabled without the new explicit single-group notice timestamp", async () => {
+  for (const config of [
+    {},
+    { GINT_ENABLED_CHAT_IDS: String(GROUP_A) },
+    { GINT_ENABLED_CHAT_IDS: String(GROUP_A), GINT_CONTEXT_SIGNALS_ACTIVATED_AT: "" },
+    { GINT_ENABLED_CHAT_IDS: String(GROUP_A), GINT_CONTEXT_SIGNALS_ACTIVATED_AT: String(FIXED - 61) },
+    { GINT_ENABLED_CHAT_IDS: String(GROUP_A), GINT_CONTEXT_SIGNALS_ACTIVATED_AT: String(FIXED + 3600) },
+    { GINT_CONTEXT_SIGNALS_ACTIVATED_AT: String(FIXED) }
+  ]) {
+    const f = fixture(config);
+    assert.equal(await f.gint.observeContextSignals(group({ text: "Ты идиот" })), 0);
+    assert.equal(f.calls.length, 0);
+    assert.equal(await f.gint.recordAction(group(), "ad_removed"), true);
+    await f.gint.handle(dm(command(GROUP_A)));
+    assert.doesNotMatch(f.sends[0][1], /Возможные сигналы для ручной проверки/);
+    assert.ok(f.calls.every(command => !JSON.stringify(command).includes("gint:signals:v1:")));
+  }
+});
+
+test("no DM, early-date, edited, forwarded, bot, caption or unenrolled message is observed", async () => {
+  const f = fixture({ GINT_ENABLED_CHAT_IDS: String(GROUP_A), GINT_CONTEXT_SIGNALS_ACTIVATED_AT: String(FIXED) });
+  const privateMessage = { chat: { id: VIEWER, type: "private" }, get text() { throw new Error("DM text accessed"); } };
+  assert.equal(await f.gint.observeContextSignals(privateMessage), 0);
+  for (const extra of [
+    { date: FIXED - 1 }, { date: FIXED + 3600 }, { edit_date: FIXED },
+    { forward_origin: { type: "user" } }, { forward_date: FIXED },
+    { from: { id: SUBJECT, is_bot: true } }, { via_bot: { id: 777 } },
+    { sender_chat: { id: GROUP_A } }, { is_automatic_forward: true },
+    { chat: { id: GROUP_B, type: "supergroup" } },
+    { text: undefined, caption: "Ты идиот" }, { new_chat_members: [{ id: 42 }] },
+    { text: "/AstroAI GINT ты идиот" }, { text: "Блять" }
+  ]) assert.equal(await f.gint.observeContextSignals(group({ text: "Ты идиот", ...extra })), 0);
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.sends.length, 0);
+  assert.equal(f.checks.length, 0);
+  assert.equal(f.deletions.length, 0);
+});
+
+test("signals deduplicate per original message/category, only aggregate or known-ID reporting, no sanctions", async () => {
+  const f = fixture({ GINT_ENABLED_CHAT_IDS: String(GROUP_A), GINT_CONTEXT_SIGNALS_ACTIVATED_AT: String(FIXED) });
+  const ad = group({ message_id: 501, text: "Подписывайтесь на наш канал https://example.test/ https://example.test/ https://example.test/" });
+  assert.equal(await f.gint.observeContextSignals(ad), 2);
+  assert.equal(await f.gint.observeContextSignals(ad), 0);
+  assert.equal(await f.gint.observeContextSignals({ ...ad, from: { id: 999 } }), 0);
+  assert.equal(await f.gint.observeContextSignals(group({ message_id: 502, text: "Ты идиот" })), 1);
+  assert.equal(await f.gint.observeContextSignals(group({ message_id: 503, text: "Я тебя убью", from: { id: 999 } })), 1);
+  assert.equal(await f.gint.recordAction(group(), "insult_signal"), false);
+  assert.equal(f.sends.length, 0);
+  assert.equal(f.checks.length, 0);
+  assert.equal(f.deletions.length, 0);
+  const stored = JSON.stringify(f.calls);
+  for (const secret of ["example.test", "Подписывайтесь", "Ты идиот", "Я тебя убью", fakeNotice, String(SUBJECT)]) {
+    assert.ok(!stored.includes(secret));
+  }
+  await f.gint.handle(dm(command(GROUP_A)));
+  assert.match(f.sends[0][1], /Возможные рекламные предложения с явным призывом или ценой: 1/);
+  assert.match(f.sends[0][1], /Возможный спам: повтор ссылки или призыва в одном сообщении: 1/);
+  assert.match(f.sends[0][1], /Возможные прямые угрозы физического вреда: 1/);
+  assert.match(f.sends[0][1], /Возможные адресные оскорбления: 1/);
+  assert.match(f.sends[0][1], /Автоматические наказания по этим сигналам не назначаются/);
+  await f.gint.handle(dm(command(GROUP_A, SUBJECT)));
+  assert.match(f.sends[1][1], /Возможные прямые угрозы физического вреда: 0/);
+  assert.match(f.sends[1][1], /Возможные адресные оскорбления: 1/);
+  assert.doesNotMatch(JSON.stringify(f.sends), /example\.test|Ты идиот|Я тебя убью|fixture-secret-text/);
+});
+
+test("contextual signal cap and fixed expiry are separate from factual moderation events", async () => {
+  const f = fixture({ GINT_ENABLED_CHAT_IDS: String(GROUP_A), GINT_CONTEXT_SIGNALS_ACTIVATED_AT: String(FIXED) });
+  for (let i = 1; i <= 201; i++) await f.gint.observeContextSignals(group({ message_id: i, text: "Ты идиот" }));
+  assert.equal(await f.gint.recordAction(group(), "ad_removed"), true);
+  await f.gint.handle(dm(command(GROUP_A)));
+  assert.match(f.sends[0][1], /Возможные адресные оскорбления: 200/);
+  assert.match(f.sends[0][1], /отдельный дневной лимит/);
+  assert.match(f.sends[0][1], /Удалённые рекламные публикации: 1/);
+  f.setBroken(cmd => cmd[1].includes("HVALS") && cmd[3].startsWith("gint:signals:v1:"));
+  await f.gint.handle(dm(command(GROUP_A)));
+  assert.match(f.sends[1][1], /Данные сигналов временно недоступны/);
+  assert.match(f.sends[1][1], /Удалённые рекламные публикации: 1/);
+  f.setBroken(false);
+  f.setTime((20000 + 30) * DAY);
+  await f.gint.handle(dm(command(GROUP_A)));
+  assert.match(f.sends[2][1], /Возможные адресные оскорбления: 0/);
+  assert.equal(f.buckets.size, 0);
+});
+
 test("webhook routes GINT attempts before moderation, forwarding or Wikipedia", async () => {
   const { default: handler } = await import("../api/webhook.js");
   const originalFetch = globalThis.fetch;
   const originalEnv = {};
-  const data = { ...CONFIG, TELEGRAM_TOKEN: "test-token", BOT_WEBHOOK_SECRET: "test-secret", VERCEL_ENV: "production" };
+  const data = { ...CONFIG, TELEGRAM_TOKEN: "test-token", BOT_WEBHOOK_SECRET: "test-secret", VERCEL_ENV: "production",
+    GINT_ENABLED_CHAT_IDS: String(GROUP_A), GINT_CONTEXT_SIGNALS_ACTIVATED_AT: String(Math.floor(Date.now() / 1000) - 60) };
   for (const [key, val] of Object.entries(data)) {
     originalEnv[key] = process.env[key];
     process.env[key] = val;
@@ -403,7 +528,7 @@ test("webhook routes GINT attempts before moderation, forwarding or Wikipedia", 
     fetchCalls.length = 0;
     await run(dm(command(GROUP_A)));
     assert.deepEqual(fetchCalls.map(([url]) => url.split("/").at(-1)),
-      ["deleteMessage", "getChatAdministrators", "", "", "getChatAdministrators", "sendMessage"]);
+      ["deleteMessage", "getChatAdministrators", "", "", "", "getChatAdministrators", "sendMessage"]);
     assert.deepEqual(fetchCalls[0][1], { chat_id: VIEWER, message_id: 555 });
     assert.match(fetchCalls[2][1][1], /INCR/);
     assert.match(fetchCalls[3][1][1], /HVALS/);
@@ -428,7 +553,10 @@ test("webhook routes GINT attempts before moderation, forwarding or Wikipedia", 
     fetchCalls.length = 0;
     telegramActionOk = false;
     await run(group({ text: "Продаю велосипед 1000 руб", date: currentDate }));
-    assert.equal(redisWrites().length, 0);
+    assert.deepEqual(redisWrites().map(([, body]) => JSON.parse(body[5]).kind), ["ad_signal"]);
+    assert.equal(fetchCalls.filter(([url]) => url.endsWith("/deleteMessage")).length, 1);
+    assert.equal(fetchCalls.filter(([url]) => url.endsWith("/sendMessage")).length, 1);
+    fetchCalls.length = 0;
     await run(group({ text: undefined, date: currentDate, new_chat_members: [{ id: SUBJECT }] }));
     assert.deepEqual(redisWrites().map(([, body]) => JSON.parse(body[5]).kind), ["join"]);
   } finally {

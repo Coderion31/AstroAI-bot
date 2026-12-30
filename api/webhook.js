@@ -1828,6 +1828,7 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   }
   if (update.message?.new_chat_members) await gint.observeJoins(update.message);
+  if (!gintHandled && !update.edited_message && update.message) await gint.observeContextSignals(update.message);
   let text = "";
   if (update.callback_query?.data?.startsWith("clp:")) {
     await clipieMedia().callback(update.callback_query);
