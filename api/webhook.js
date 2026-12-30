@@ -1537,31 +1537,24 @@ export default async function handler(req, res) {
     const expected = await relayCache.get(key);
     if (!expected || expected !== message.from?.id || message.chat.id !== expected) return;
 
-    let result = { status: "miss" };
-    if (message.audio?.file_id) {
-      result = { status: "audio", file: message.audio.file_id };
-    } else if (message.text?.startsWith("/xmusic ")) {
-      let tracks;
-      try {
-        tracks = JSON.parse(message.text.slice(8));
-      } catch {
-        return;
-      }
-      if (!Array.isArray(tracks)) return;
-      const valid = tracks.filter(item => item && typeof item.channel === "string" &&
-        /^[a-zA-Z]\w{3,31}$/.test(item.channel) && Number.isSafeInteger(item.id) && item.id > 0 &&
-        typeof item.label === "string" && item.label.trim()).slice(0, 5);
-      if (valid.length) result = { status: "choices", tracks: valid };
+    let tracks;
+    try {
+      tracks = JSON.parse(message.text.slice(8));
+    } catch {
+      return;
     }
-    await relayCache.set("answer-" + job[1], result, { ttl: 30 });
+    if (!Array.isArray(tracks)) return;
+    const valid = tracks.filter(item => item && typeof item.channel === "string" &&
+      /^[a-zA-Z]\w{3,31}$/.test(item.channel) && Number.isSafeInteger(item.id) && item.id > 0 &&
+      typeof item.label === "string" && item.label.trim()).slice(0, 5);
+    await relayCache.set("answer-" + job[1], valid, { ttl: 30 });
     await relayCache.delete(key);
   }
 
-  async function requestAccountTrack(task, fields) {
-    if (!relayCache) return false;
+  async function requestAccountTracks(task) {
+    if (!relayCache) return [];
     const relayId = await relayCache.get("online");
-    if (!Number.isSafeInteger(relayId) || relayId <= 0) return false;
-    // Только поисковый запрос и одноразовый номер, без данных чата заказчика.
+    if (!Number.isSafeInteger(relayId) || relayId <= 0) return [];
     const nonce = randomBytes(16).toString("hex");
     await relayCache.set("task-" + nonce, relayId, { ttl: 30 });
     const queued = await telegramMusicRequest("sendMessage", {
@@ -1569,31 +1562,93 @@ export default async function handler(req, res) {
       text: "/xfind " + nonce + "\n" + JSON.stringify(task),
       link_preview_options: { is_disabled: true }
     });
-    if (!queued?.ok) return false;
+    if (!queued?.ok) return [];
     const deadline = Date.now() + 18000;
     while (Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 750));
       const answer = await relayCache.get("answer-" + nonce);
-      if (!answer) continue;
-      if (answer.status === "audio") {
-        const sent = await telegramMusicRequest("sendAudio", {
-          ...fields, audio: answer.file
-        });
-        return Boolean(sent?.ok);
+      if (Array.isArray(answer)) {
+        return task.channel ? answer.filter(item => item.channel.toLowerCase() === task.channel.toLowerCase()) : answer;
       }
-      if (answer.status === "choices") {
-        const names = answer.tracks
-          .filter(item => item.channel.toLowerCase() === task.channel.toLowerCase())
-          .map(item => escapeHtml(item.label));
-        if (!names.length) return false;
-        const sent = await tgSend({
-          ...fields, text: "Нашёл несколько записей. Уточни исполнителя и название:\n" + names.join("\n")
-        });
-        return Boolean(sent?.ok);
-      }
-      return false;
     }
-    return false;
+    return [];
+  }
+
+  function trackText(value) {
+    const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+    return value.replace(/<[^>]*>/g, "").replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (_, code) => {
+      if (!code.startsWith("#")) return entities[code.toLowerCase()];
+      const point = /^#x/i.test(code) ? parseInt(code.slice(2), 16) : Number(code.slice(1));
+      return point <= 0x10ffff ? String.fromCodePoint(point) : "";
+    }).replace(/(?:https?:\/\/t\.me\/|@)\w+/gi, " ")
+      .replace(/^[\s|•-]+|[\s|•-]+$/g, "").replace(/\s+/g, " ");
+  }
+
+  function telegramTracks(html, channel, query) {
+    const results = [];
+    for (const card of html.split('class="tgme_widget_message_document_wrap"').slice(1)) {
+      const end = card.indexOf("</a>");
+      if (end < 0 || end > 6000) continue;
+      const document = card.slice(0, end);
+      const post = document.match(/^\s+href="https:\/\/t\.me\/(\w{4,32})\/([1-9]\d{0,9})(?:\?single)?"/);
+      if (!post || post[1].toLowerCase() !== channel.toLowerCase()) continue;
+      if (!/class="tgme_widget_message_document_icon [^"]*\baudio\b[^"]*"/.test(document)) continue;
+      const titleField = document.match(/class="tgme_widget_message_document_title[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+      const artistField = document.match(/class="tgme_widget_message_document_extra[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+      let title = trackText(titleField?.[1] || "").replace(AUDIO_EXTENSION, "").trim();
+      let artist = trackText(artistField?.[1] || "");
+      if (/^(?:<unknown>|unknown artist|неизвестный исполнитель)$/i.test(artist)) artist = "";
+      if (!title || /^(audio|аудио)$/i.test(title)) continue;
+      // В некоторых каналах исполнитель и название записаны в одном поле.
+      const [left, right] = title.split(/\s+[-–—]\s+(.+)/s);
+      if (right && (!artist || musicKey(left) === musicKey(artist) || musicKey(right) === musicKey(artist))) {
+        const reversed = query.title === musicKey(left) || (artist && musicKey(right) === musicKey(artist));
+        artist = reversed ? right : left;
+        title = reversed ? left : right;
+      }
+      const messageId = Number(post[2]);
+      results.push({ title, artist, channel, messageId, page: "https://t.me/" + channel + "/" + messageId });
+    }
+    return results;
+  }
+
+  async function searchTelegramChannel(channel, term, query) {
+    const url = "https://t.me/s/" + channel + "?q=" + encodeURIComponent(term);
+
+    const response = await fetch(url, {
+      redirect: "error", headers: { Accept: "text/html" }, signal: AbortSignal.timeout(7000)
+    });
+    if (!response.ok) throw new Error("Telegram search HTTP " + response.status);
+    const html = await response.text();
+    if (!html.includes("tgme_channel_info")) throw new Error("Channel preview unavailable");
+    return telegramTracks(html, channel, query);
+  }
+
+  function telegramScore(query, track) {
+    const exact = trackMatch(query, track);
+    if (exact) return exact;
+    // Неполные совпадения доступны только для явного выбора.
+    const title = musicKey(track.title);
+    const artist = musicKey(track.artist);
+    if (!title) return 0;
+    const words = new Set((artist + " " + title).split(" "));
+    if (query.artist && !query.artist.split(" ").every(word => artist.split(" ").includes(word))) return 0;
+    return query.full.split(" ").every(word => words.has(word)) ? 1 : 0;
+  }
+
+  async function searchPublicTelegram(query, title, source) {
+    const defaults = ["Yenglish", "linguahost", "miandandy", "miyagi_and", "brasilphonk", "brazilian_phonk", "phonk_trap", "krasherphonk"];
+    const configured = (process.env.MUSIC_TELEGRAM_CHANNELS || "").split(/[\s,]+/)
+      .map(value => value.replace(/^@/, "")).filter(value => /^[a-zA-Z]\w{3,31}$/.test(value));
+    const channels = source ? [source] : [...new Set([...configured, ...defaults])].slice(0, 16);
+    const pages = await Promise.allSettled(channels.map(channel => searchTelegramChannel(channel, title, query)));
+    const tracks = pages.flatMap(page => page.status === "fulfilled" ? page.value : [])
+      .map(track => ({ ...track, score: telegramScore(query, track) }))
+      .filter(track => track.score >= 2).sort((a, b) => b.score - a.score);
+    const matches = new Map(tracks.map(track => [
+      track.page, { channel: track.channel, id: track.messageId, label: [track.artist, track.title].filter(Boolean).join(" — ") }
+    ]));
+    return { tracks: [...matches.values()].slice(0, 5), available: pages.some(page => page.status === "fulfilled") };
   }
 
   function musicLibraryStorage() {
@@ -1730,24 +1785,25 @@ export default async function handler(req, res) {
     if (!query.title || name.length > 200 || (input.startsWith("@") && !source)) {
       return say("Укажи название трека и, если знаешь, исполнителя. До 200 символов.");
     }
-    const channel = (process.env.MUSIC_LIBRARY_CHANNEL || "").trim().replace(/^@/, "");
-    const configured = /^[a-zA-Z]\w{3,31}$/.test(channel);
-    if (source && (!configured || source[1].toLowerCase() !== channel.toLowerCase())) {
-      return say("Этот канал не подключён к аудиобиблиотеке бота.");
+    if (!source && await sendMusicFromLibrary(query, fields).catch(() => false)) return;
+    const channel = source?.[1];
+    const publicSearch = searchPublicTelegram(query, title || name, channel)
+      .catch(() => ({ tracks: [], available: false }));
+    const relay = await requestAccountTracks({ name, channel }).catch(() => []);
+    const visible = relay.length ? { tracks: relay, available: true } : await publicSearch;
+    if (visible.tracks.length) {
+      const links = visible.tracks.map(track => {
+        const url = "https://t.me/" + track.channel + "/" + track.id;
+        return '<a href="' + url + '">' + escapeHtml(track.label.slice(0, 100)) + '</a>';
+      });
+      return tgSend({
+        ...fields, text: "Нашёл в Telegram:\n" + links.join("\n"),
+        link_preview_options: { is_disabled: true }
+      });
     }
-
-    let unavailable = false;
-    if (!source && await sendMusicFromLibrary(query, fields).catch(() => {
-      unavailable = true;
-      return false;
-    })) return;
-    if (configured && await requestAccountTrack({ name, channel }, fields).catch(() => {
-      unavailable = true;
-      return false;
-    })) return;
-    if (unavailable) return say("Аудиобиблиотека временно недоступна. Попробуй ещё раз.");
-    return say("Точного совпадения в подключённой аудиобиблиотеке Telegram нет. " +
-      "Можешь добавить аудио командой <code>/music_save Исполнитель — Название</code>.");
+    return say(visible.available
+      ? "Точного совпадения в доступных результатах Telegram нет. Уточни исполнителя или укажи @канал."
+      : "Поиск в Telegram сейчас недоступен. Попробуй позже.");
   }
 
   // ---------- Маршрутизация ----------
