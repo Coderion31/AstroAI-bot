@@ -39,6 +39,7 @@ Before activating:
 | Variable | Required value |
 |---|---|
 | GINT_ACTIVATION | notified-private-v1, only after step 1 for every configured group |
+| GINT_ACTIVATED_AT | Unix timestamp in seconds, set no earlier than the notice to every configured group |
 | GINT_ALLOWED_USER_IDS | exactly three distinct positive numeric Telegram IDs, comma-separated |
 | GINT_ENABLED_CHAT_IDS | between one and ten distinct negative group IDs, comma-separated |
 | GINT_REDIS_REST_URL | dedicated Upstash HTTPS REST endpoint |
@@ -47,7 +48,7 @@ Before activating:
 
 Generate the HMAC secret with a local cryptographically secure random
 generator. Do not share the secret in a public log or chat.
-Missing/invalid configuration disables both recording and reports.
+Missing/invalid configuration disables both recording and reports. The activation timestamp is a lower bound for stored and reported service/message dates; older queued or edited messages are excluded. When adding a group, set the timestamp to the current time after its notice (coverage for earlier groups will also restart).
 Use the same HMAC key throughout the retention window; rotating it
 starts a new namespace.
 
@@ -73,7 +74,7 @@ from ordinary Telegram forwarding/saving (screenshots remain possible).
   warning/restriction. Automatic recognition can be wrong.
 - Each daily Redis key is pseudonymous; participant and event references
   are keyed hashes, scoped to the group. Records contain only the hashed
-  participant, allowed action type, and service/message timestamp.
+  participant, allowed action type, and service/original message timestamp (not the time of editing).
   Raw IDs, message IDs, names, usernames, message text, and links are
   not persisted in GINT. Report IDs come from the requesting admin.
 - Atomic HSET/EXPIREAT scripts deduplicate repeated delivery of the
@@ -89,7 +90,12 @@ from ordinary Telegram forwarding/saving (screenshots remain possible).
   GINT_ENABLED_CHAT_IDS to stop new collection immediately on next
   deployment, then remove the affected pseudonymous Redis keys via
   the dedicated store's authenticated administration (or allow the
-  bounded TTL to expire). Whole-store deletion is possible because
+  bounded TTL to expire). For an individual recorded subject, an operator
+  can calculate the same HMAC-SHA256 with the dedicated key over the
+  JSON array ["subject", numeric group ID, numeric participant ID],
+  inspect only that group’s daily hashes in the private database and
+  HDEL fields whose parsed record.subject equals that exact digest.
+  Do not export the records or log IDs. Whole-store deletion is possible because
   this database is dedicated to GINT. Do not delete other bot data.
 - Redis costs and operational availability are not verified by the
   synthetic tests. Keep disabled until the private store is verified

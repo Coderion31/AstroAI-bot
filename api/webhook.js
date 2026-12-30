@@ -1809,9 +1809,13 @@ export default async function handler(req, res) {
   }
 
   // ---------- Маршрутизация ----------
-  // GINT commands must never enter moderation, Wikipedia or DM forwarding.
-  if ((update.message && await gint.handle(update.message)) ||
-      (update.edited_message && await gint.handle(update.edited_message, { edited: true }))) {
+  // Private GINT commands never enter the existing forwarding or Wikipedia routes.
+  const gintMessage = update.edited_message || update.message;
+  const gintHandled = gintMessage && await gint.handle(gintMessage, { edited: Boolean(update.edited_message) });
+  // A malformed group command with free text must not bypass ordinary ad moderation.
+  if (gintHandled && (gintMessage.chat?.type === "private" ||
+      /^\/astroai(?:@[a-z0-9_]+)?\s+gint(?:\s+-\d+(?:\s+\d+)?)?\s*$/i.test(
+        gintMessage.text.replace(/^[\s\p{Cf}]+/u, "")))) {
     return res.status(200).json({ ok: true });
   }
   if (update.message?.new_chat_members) await gint.observeJoins(update.message);
@@ -1826,7 +1830,7 @@ export default async function handler(req, res) {
     console.warn(error.message);
     return false;
   });
-  if (moderated) return res.status(200).json({ ok: true });
+  if (moderated || gintHandled) return res.status(200).json({ ok: true });
   if (update.edited_message) return res.status(200).json({ ok: true });
   if (update.message?.caption && await handleEdit(update.message)) {
     return res.status(200).json({ ok: true });

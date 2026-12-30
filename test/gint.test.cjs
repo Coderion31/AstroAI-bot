@@ -11,7 +11,9 @@ const VIEWER = 1234567890;
 const SUBJECT = 876543210;
 const FIXED = 20000 * DAY + 3600;
 const CONFIG = {
+  VERCEL_ENV: "production",
   GINT_ACTIVATION: "notified-private-v1",
+  GINT_ACTIVATED_AT: String(FIXED - 60),
   GINT_ALLOWED_USER_IDS: [VIEWER, 1234567891, 1234567892].join(","),
   GINT_ENABLED_CHAT_IDS: [GROUP_A, GROUP_B].join(","),
   GINT_REDIS_REST_TOKEN: "synthetic-token",
@@ -93,7 +95,8 @@ function group(extra = {}) {
 
 test("GINT disabled on absent/malformed config and non-production environments", async () => {
   for (const bad of [
-    { GINT_ACTIVATION: "" }, { VERCEL_ENV: "preview" },
+    { GINT_ACTIVATION: "" }, { VERCEL_ENV: "preview" }, { VERCEL_ENV: "" },
+    { GINT_ACTIVATED_AT: "" }, { GINT_ACTIVATED_AT: String(FIXED + 3600) },
     { GINT_ALLOWED_USER_IDS: "123,123,456" },
     { GINT_ALLOWED_USER_IDS: "123,1e3,456" },
     { GINT_ALLOWED_USER_IDS: "123,1234,@name" },
@@ -122,7 +125,8 @@ test("consume unauthorized, forwarded, edited, group and malformed commands sile
     dm("/AstroAI GINT " + GROUP_A, { forward_origin: { type: "user" } }),
     dm("/AstroAI GINT " + GROUP_A, { sender_chat: { id: GROUP_B } }),
     dm("/AstroAI@anotherbot GINT " + GROUP_A),
-    dm("/AstroAI GINT!")
+    dm("/AstroAI GINT!"),
+    dm("  /AstroAI GINT " + GROUP_A, { from: { id: 987 } })
   ]) assert.equal(await f.gint.handle(msg), true);
   assert.equal(await f.gint.handle(dm("/AstroAI GINT " + GROUP_A), { edited: true }), true);
   assert.equal(await f.gint.handle(dm("/AstroAI Calculator 1+1")), false);
@@ -161,6 +165,7 @@ test("join and confirmed action events are deduplicated and pseudonymous, report
   assert.equal(await f.gint.recordAction(group(), "ad_warning"), true);
   assert.equal(await f.gint.recordAction(group(), "prediction"), false);
   assert.equal(await f.gint.recordAction(group({ date: 1 }), "ad_removed"), false);
+  assert.equal(await f.gint.recordAction(group({ date: FIXED - 61 }), "ad_removed"), false);
   assert.equal(await f.gint.recordAction(group({ date: FIXED + 3600 }), "ad_removed"), false);
   assert.equal(await f.gint.recordAction(group({ chat: { id: -99, type: "group" } }), "ad_removed"), false);
   await f.gint.handle(dm("/ASTROAI gInT " + GROUP_A + " " + SUBJECT));
@@ -256,6 +261,7 @@ test("webhook routes GINT attempts before moderation, forwarding or Wikipedia", 
     await run(group({ text: "/AstroAI GINT " + GROUP_A, from: { id: VIEWER } }));
     await run(dm("/AstroAI GINT " + GROUP_A, { from: { id: 1123 } }));
     await run(dm("/AstroAI GINT " + GROUP_A), true);
+    await run(dm(" \u200b/AstroAI GINT " + GROUP_A, { from: { id: 1123 } }));
     assert.equal(fetchCalls.length, 0);
     await run(dm("/AstroAI GINT " + GROUP_A));
     assert.deepEqual(fetchCalls.map(([url]) => url.split("/").at(-1)),
@@ -272,7 +278,7 @@ test("webhook routes GINT attempts before moderation, forwarding or Wikipedia", 
     fetchCalls.length = 0;
     await run(group({ text: "Хорошо, спасибо", date: currentDate }), true);
     assert.equal(redisWrites().length, 0);
-    await run(group({ text: "Продаю велосипед 1000 руб", date: currentDate }));
+    await run(group({ text: "/AstroAI GINT продаю велосипед 1000 руб", date: currentDate }));
     assert.deepEqual(redisWrites().map(([, body]) => JSON.parse(body[5]).kind),
       ["ad_removed", "ad_warning"]);
     assert.doesNotMatch(JSON.stringify(redisWrites()), /велосипед|fixture-secret-text/);
