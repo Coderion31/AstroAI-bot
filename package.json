@@ -2,7 +2,7 @@
   "name": "xindex-bot",
   "version": "1.0.0",
   "private": true,
-  "description": "XINDEX Bot — поиск и отправка аудио из Telegram, команды NovaAI и модерация",
+  "description": "XINDEX Bot — поиск и отправка аудио из Telegram, команды AstroAI и модерация",
   "engines": {
     "node": ">=22"
   },
