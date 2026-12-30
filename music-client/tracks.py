@@ -1,4 +1,4 @@
-"""Music search restricted to unprotected public broadcast channels."""
+"""Search public Telegram audio posts by their metadata."""
 import asyncio
 import json
 import re
@@ -35,7 +35,6 @@ class Track:
     title: str
     channel: str
     post: int
-    audio: object
 
     def choice(self):
         return {"channel": self.channel, "id": self.post,
@@ -68,7 +67,7 @@ def extract(message, channel):
         artist, title = re.split(r"\s+[-—–]\s+", title, maxsplit=1)
     if not title:
         return None
-    return Track(artist, title, channel.username, message.id, message.audio)
+    return Track(artist, title, channel.username, message.id)
 
 
 def from_page(page):
@@ -93,7 +92,7 @@ def rank(tracks, query):
     if not distinct:
         return []
     best = max(item[0] for item in distinct.values())
-    return [track for score, track in distinct.values() if score == best][:5]
+    return [track for score, track in distinct.values() if score == best and score >= 2][:5]
 
 
 class Search:
@@ -146,13 +145,6 @@ class Search:
     async def search(self, task):
         name = str(task.get("name", "")).strip()
         channel = task.get("channel")
-        if channel and "id" in task:
-            peer = await self.channel(channel)
-            if not peer:
-                return []
-            post = await self.client.get_messages(peer, ids=int(task["id"]))
-            track = extract(post, peer)
-            return [track] if track else []
         if not key(name) or len(name) > 200:
             return []
         parts = re.split(r"\s+-\s+|\s*[—–]\s*", name, maxsplit=1)
@@ -201,11 +193,6 @@ class Search:
             try:
                 task = json.loads(payload)
                 hits = await asyncio.wait_for(self.search(task), 12)
-                if len(hits) == 1 and ("id" in task or hits[0].score(task["name"]) >= 2):
-                    # Existing Telegram media reference, with no transfer of the source caption.
-                    await self.client.send_file(BOT_ID, hits[0].audio, reply_to=event.id, silent=True)
-                    self.report("Аудиозапись передана боту. Жду новый запрос.")
-                    return
                 choices = [item.choice() for item in hits]
                 await event.reply("/xmusic " + json.dumps(choices, ensure_ascii=False), parse_mode=None, silent=True)
                 self.report("Варианты переданы боту." if hits else "Точное совпадение не найдено. Жду новый запрос.")
@@ -214,6 +201,6 @@ class Search:
                 self.pause_until = time.monotonic() + exc.seconds
                 self.report("Telegram ограничил поиск на " + str(exc.seconds) + " с.")
                 return
-            except (TimeoutError, errors.RPCError, ValueError, TypeError):
+            except (TimeoutError, errors.RPCError, ValueError, TypeError, AttributeError):
                 self.report("Telegram не выдал запись. Бот проверит резервные источники.")
             await event.reply("/xmusic []", silent=True)
