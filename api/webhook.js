@@ -346,7 +346,7 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "GET") {
-    res.status(200).send("NovaAI Bot webhook is running.");
+    res.status(200).send("AstroAI Bot webhook is running.");
     return;
   }
 
