@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from telethon import errors, functions, types
 
 
-BOT = "NovaAI_1324Bot"
-BOT_ID = 8996868847
+BOT = "AstroAI_1324bot"
+BOT_ID = 9086446845
 USERNAME = re.compile(r"[A-Za-z][A-Za-z_0-9]{3,31}")
 PUBLIC_SOURCES = ["Yenglish", "linguahost", "miandandy", "miyagi_and"]
 FUNK_SOURCES = ["brasilphonk", "brazilian_phonk", "phonk_trap", "krasherphonk"]
