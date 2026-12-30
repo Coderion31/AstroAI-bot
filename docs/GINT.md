@@ -40,18 +40,19 @@ Before activating:
 | Variable | Required value |
 |---|---|
 | GINT_ACTIVATION | notified-private-v1, only after step 1 for every configured group |
-| GINT_ACTIVATED_AT | Unix timestamp in seconds, set no earlier than the notice to every configured group |
+| GINT_ACTIVATED_AT | Legacy single-group Unix notice timestamp, used only when GINT_GROUP_NOTICES is unset |
 | GINT_ALLOWED_USER_IDS | exactly three distinct positive numeric Telegram IDs, comma-separated |
-| GINT_ENABLED_CHAT_IDS | between one and ten distinct negative group IDs, comma-separated |
+| GINT_ENABLED_CHAT_IDS | between one and ten distinct negative group IDs, comma-separated; never automatically enrolled |
+| GINT_GROUP_NOTICES | required for multiple groups: JSON object keyed by exactly the same group IDs, each with numeric moderation timestamp, optional signals timestamp and optional short label |
 | GINT_KV_REST_API_URL | dedicated Upstash HTTPS REST endpoint |
 | GINT_KV_REST_API_TOKEN | dedicated authenticated Redis REST token |
 | GINT_HMAC_KEY | 32 random bytes, hex-encoded (64 hex characters) |
 | GINT_PASSWORD_VERIFIER | secondary-auth verifier, `v1:<64-lowerhex salt>:<64-lowerhex HMAC-SHA256>` |
-| GINT_CONTEXT_SIGNALS_ACTIVATED_AT | OPTIONAL; Unix seconds after the new visible group notice; unset by default |
+| GINT_CONTEXT_SIGNALS_ACTIVATED_AT | optional legacy single-group signals notice timestamp; for mapped groups use each group’s signals field |
 
 Generate the HMAC secret with a local cryptographically secure random
 generator. Do not share the secret in a public log or chat.
-The dedicated GINT_KV_REST_API_URL and GINT_KV_REST_API_TOKEN names match a GINT_KV integration prefix. Generic KV_REST_API_*, UPSTASH_REDIS_REST_* or legacy GINT_REDIS_REST_* variables are intentionally not used as a fallback. Missing/invalid base configuration disables both recording and reports. Missing or invalid password verifier disables reports without changing existing event recording. The activation timestamp is a lower bound for stored and reported service/message dates; older queued or edited messages are excluded. When adding a group, set the timestamp to the current time after its notice (coverage for earlier groups will also restart).
+The dedicated GINT_KV_REST_API_URL and GINT_KV_REST_API_TOKEN names match a GINT_KV integration prefix. Generic KV_REST_API_*, UPSTASH_REDIS_REST_* or legacy GINT_REDIS_REST_* variables are intentionally not used as a fallback. Missing/invalid base configuration disables both recording and reports. Missing or invalid password verifier disables reports without changing existing event recording. Each group’s activation timestamp is a lower bound for its stored and reported service/message dates; older queued or edited messages are excluded. Do not backdate notice timestamps.
 Use the same HMAC key throughout the retention window; rotating it
 starts a new namespace.
 
@@ -74,11 +75,49 @@ The verifier is independent of GINT_HMAC_KEY; rotating the password and
 verifier does not change event pseudonyms. The password is a second
 factor in addition to the allowlist and current group-admin status.
 
+## Enrolling more than one group
+
+The existing single-group configuration remains valid without a mapping.
+To add any other group, first obtain that group's administrator's approval
+and post the visible factual moderation notice. For optional contextual
+signals, obtain a separate notice in that group as described below.
+Being present as a Telegram bot does **not** enroll a group.
+
+1. Copy the already configured group's actual existing notice timestamps
+   (do not reset or backdate them).
+2. Add the new group's verified negative numeric Telegram chat ID to
+   the production GINT_ENABLED_CHAT_IDS comma-separated list.
+3. Set the production-sensitive GINT_GROUP_NOTICES JSON object with
+   exactly one entry per ID in that list. Each key is the numeric ID as
+   a JSON string. Each value has a required positive Unix-seconds
+   `moderation` timestamp at or after its factual notice, optional
+   `signals` timestamp at or after its separate signals notice (omit
+   or null to disable contextual signals in that group), and an optional
+   `label` short operator-selected alias (1–40 characters, no control
+   characters). All timestamps must be at or before the current time.
+   For illustration only, using synthetic IDs/timestamps:
+
+   `{"-1000000000001":{"moderation":1700000000,"signals":1700000100,"label":"Group A"},"-1000000000002":{"moderation":1700000200,"label":"Group B"}}`
+
+   Replace demonstration values only in the sensitive production
+   environment with the actual verified IDs and notice times. Never
+   put real IDs or credentials in a public commit or issue.
+
+The mapping is authoritative when present. Its keys must exactly match
+GINT_ENABLED_CHAT_IDS. Missing mapping with multiple groups, malformed
+JSON, missing/extra group, future/invalid timestamp or invalid alias
+fails closed; no fallback to another group or notice. The legacy
+GINT_ACTIVATED_AT and GINT_CONTEXT_SIGNALS_ACTIVATED_AT are used only
+when there is exactly one enrolled group and no mapping. Adding or
+removing a group requires explicitly updating both the list and mapping.
+When a group is removed, its new collection and report access stop.
+The previous bounded TTL and deletion procedure still apply.
+
 ## Usage
 
 In a **private** conversation with the bot, send the whole command once:
 `/AstroAI GINT ID_ГРУППЫ ПАРОЛЬ`.
-If there is exactly one configured group, `/AstroAI GINT ПАРОЛЬ` also works.
+`/AstroAI GINT ПАРОЛЬ` works for both one group (as before) and multiple groups (a sum of only currently authorized groups).
 For observed actions of a participant whose numeric ID is already known,
 send `/AstroAI GINT ID_ГРУППЫ ID_УЧАСТНИКА ПАРОЛЬ`.
 Never send the password alone or in a group. There is no separate reply
@@ -91,9 +130,36 @@ end-to-end encrypted and deletion is not guaranteed; rotate a password
 if it may have been exposed.
 There is no participant directory, bulk export or risk score.
 Requests are checked against the three verified IDs, enrolled
-group IDs, and current group administrator status. No group reply
+group IDs, and current group administrator status. A known-participant
+query always stays in its explicitly selected group; neither cross-group
+person totals nor lists/rankings are generated. No group reply
 or fallback to group delivery is sent. Malformed GINT-prefixed commands are consumed as well and cannot enter generic search or legacy forwarding. The report is protected
 from ordinary Telegram forwarding/saving (screenshots remain possible).
+
+When more than one group is currently available to the password-verified
+viewer, the private group-level report has an inline **Все доступные группы**
+(all available groups) button and one button for each currently available
+group. Selecting a button edits that same protected private report. No
+button/list is sent before password authentication and live membership
+checks. A button can never grant access to a group that was not authorized
+when its menu was created, or to a group in which the viewer has lost
+administrator status. Each requested group is checked before reading,
+and all contributing/keyboard groups are checked again before delivery.
+Totals do not include groups that fail either check. Unavailable factual
+data prevents a misleading total; unavailable contextual data prevents a
+misleading signal sum. Group switches never create a cross-group individual
+report.
+
+The menu is an opaque Redis session, bound to the selected viewer, current
+password verifier, the original private report message and the authorized
+groups. It expires at 5 minutes or after 20 refreshes, whichever comes first,
+without extending TTL. The callback data is a random token and opaque group
+reference (under Telegram’s 64-byte limit), not a password or raw group ID.
+An expired/invalid menu requires a new complete password-bearing command.
+A group callback, forwarded callback, different user/message or arbitrary
+group selection cannot read reports. At most ten configured groups and
+eleven buttons fit into six rows; report text is capped below Telegram’s
+message limit. The current report is not sent again to any other chat.
 
 ## Optional contextual signals (off by default)
 
@@ -111,14 +177,13 @@ notice** describing the additional collection. Example:
 > хранение до 30 дней. Сигналы не запускают автоматические наказания.
 > Для удаления обратитесь к администратору.
 
-Only after that notice, set OPTIONAL GINT_CONTEXT_SIGNALS_ACTIVATED_AT
-to the corresponding Unix timestamp in seconds in the **production**
-secret environment. It must not be earlier than GINT_ACTIVATED_AT and
-must not be in the future. This implementation deliberately supports
-exactly one enrolled group; a multi-group configuration disables this
-optional collection until separately designed per-group enrollment exists.
-Leaving the optional variable unset disables its recording and reporting
-without changing base GINT, password protection or existing moderation.
+Only after that notice, configure the corresponding Unix timestamp in seconds
+for that group in the **production** secret environment. In legacy single-group
+configuration, use OPTIONAL GINT_CONTEXT_SIGNALS_ACTIVATED_AT. In mapped
+configuration, use that group’s optional signals field in GINT_GROUP_NOTICES.
+It must not precede the group’s factual moderation notice or be in the future.
+Omitting the optional timestamp disables signal recording and reporting in
+that group without changing base GINT, password protection or moderation.
 
 - Only new original plain-text group message updates after both activation
   timestamps are examined. No direct/private messages, past history, edits,
@@ -157,6 +222,10 @@ without changing base GINT, password protection or existing moderation.
 
 ## Data and limits
 
+- A navigation session persists only pseudonymous viewer/message/group bindings,
+  expiration and refresh count, in its separate 5-minute fixed-TTL key. No raw
+  group IDs, user IDs, message IDs, passwords or reports are stored in that key.
+  The password-verifier binding invalidates old navigation on password rotation.
 - Five failed password verifications per allowlisted caller, across all
   enrolled groups, lock reports for that caller until a fixed 15-minute
   window expires. A successful verification before lockout clears the
@@ -184,7 +253,7 @@ without changing base GINT, password protection or existing moderation.
   no recorded evidence, not proof of absence. Storage failures are
   reported as unavailable; no fallback to another data source occurs.
 - For deletion, the operator can first remove the group's ID from
-  GINT_ENABLED_CHAT_IDS to stop new collection immediately on next
+  GINT_ENABLED_CHAT_IDS (and its entry in GINT_GROUP_NOTICES when mapped) to stop new collection on next
   deployment, then remove the affected pseudonymous Redis keys via
   the dedicated store's authenticated administration (or allow the
   bounded TTL to expire). For an individual recorded subject, an operator
