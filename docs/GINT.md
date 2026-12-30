@@ -3,10 +3,11 @@
 GINT is an opt-in moderation activity report, not surveillance.
 It does not retrieve old group messages, store message/caption text,
 infer personality, rank people by risk, or predict future conduct.
-It is not a group-member database. It records only service notifications
-of joins that Telegram actually delivers and successful automated
-moderation actions (confirmation from Telegram, not proof of intent or guilt).
-Ordinary chat messages generate no GINT data.
+It is not a group-member database. The base report records only service
+notifications of joins that Telegram actually delivers and successful
+automated moderation actions (confirmation from Telegram, not proof of
+intent or guilt). Ordinary messages generate no base GINT data. An optional,
+separately noticed contextual-signal counter is described below; it is off by default.
 
 ## Activation prerequisites
 
@@ -46,6 +47,7 @@ Before activating:
 | GINT_KV_REST_API_TOKEN | dedicated authenticated Redis REST token |
 | GINT_HMAC_KEY | 32 random bytes, hex-encoded (64 hex characters) |
 | GINT_PASSWORD_VERIFIER | secondary-auth verifier, `v1:<64-lowerhex salt>:<64-lowerhex HMAC-SHA256>` |
+| GINT_CONTEXT_SIGNALS_ACTIVATED_AT | OPTIONAL; Unix seconds after the new visible group notice; unset by default |
 
 Generate the HMAC secret with a local cryptographically secure random
 generator. Do not share the secret in a public log or chat.
@@ -93,6 +95,66 @@ group IDs, and current group administrator status. No group reply
 or fallback to group delivery is sent. Malformed GINT-prefixed commands are consumed as well and cannot enter generic search or legacy forwarding. The report is protected
 from ordinary Telegram forwarding/saving (screenshots remain possible).
 
+## Optional contextual signals (off by default)
+
+This is separate from completed moderation actions. Before enabling it,
+obtain the group's administrator's approval and post a **new visible
+notice** describing the additional collection. Example:
+
+> В этой группе появится дополнительная статистика возможных сигналов
+> для ручной проверки: конкретные рекламные предложения, повторяющиеся
+> призывы/ссылки в одном сообщении, ссылки с явным запросом пароля/кода
+> или реквизитами до @ в адресе, прямые угрозы и адресные оскорбления.
+> Это ограниченные правила для отдельных сообщений, не оценка людей
+> и не доказательство нарушений. Тексты и ссылки не сохраняются.
+> Доступ к счётчикам только у трёх назначенных администраторов лично;
+> хранение до 30 дней. Сигналы не запускают автоматические наказания.
+> Для удаления обратитесь к администратору.
+
+Only after that notice, set OPTIONAL GINT_CONTEXT_SIGNALS_ACTIVATED_AT
+to the corresponding Unix timestamp in seconds in the **production**
+secret environment. It must not be earlier than GINT_ACTIVATED_AT and
+must not be in the future. This implementation deliberately supports
+exactly one enrolled group; a multi-group configuration disables this
+optional collection until separately designed per-group enrollment exists.
+Leaving the optional variable unset disables its recording and reporting
+without changing base GINT, password protection or existing moderation.
+
+- Only new original plain-text group message updates after both activation
+  timestamps are examined. No direct/private messages, past history, edits,
+  forwards, bot/anonymous/service messages, commands or media captions.
+- Rules look for observable evidence in a single message: direct
+  commercial offer with price/contact or explicit channel promotion;
+  a repeated promotional call/link in that same message; an explicit
+  request to enter/send a password/code combined with a link; HTTP(S)
+  URL userinfo (characters before @ in the address); narrow direct
+  first-person threats of physical harm and direct second-person insults.
+- No ordinary profanity count, psychological profile, style matching,
+  identity inference, ranking, threat score or future-behavior prediction.
+  Common quotations, Telegram code/quote entities, obvious reported speech,
+  negations, safety warnings, fictional/game discussion and questions
+  are conservatively excluded. The limited rules miss variants, context,
+  languages and subtle behavior, and can be wrong.
+- URL structure is evaluated locally; no external domain lookup, link
+  opening or reputation judgment. The URL indicators are possible
+  observations for review, not proof that a domain is malicious.
+- Each original message contributes at most one event per category.
+  The categories may overlap and must not be summed into a person score.
+  The new daily key namespace is separate from factual moderation events
+  and has its own 200-event/day cap and fixed UTC 30-day expiry. The
+  stored values are category, original timestamp, chat-scoped HMAC
+  participant digest and HMAC message/category reference only.
+  No original text, matched phrase, link, username, raw participant ID,
+  message ID or conversational history is stored or included in reports.
+- The existing password+verified-ID+current-admin gate applies before
+  reading either namespace. Reports contain aggregate category counts
+  (or the same counts for a numeric participant ID the authorized requester
+  already knows). No directory, rankings or raw event exports.
+- The new observer never sends a warning, deletes a message, mutes or bans
+  anyone. Existing independently configured moderation behavior is
+  unchanged. If signal storage fails, the signal section is explicitly
+  unavailable rather than showing invented zeroes.
+
 ## Data and limits
 
 - Five failed password verifications per allowlisted caller, across all
@@ -128,7 +190,8 @@ from ordinary Telegram forwarding/saving (screenshots remain possible).
   bounded TTL to expire). For an individual recorded subject, an operator
   can calculate the same HMAC-SHA256 with the dedicated key over the
   JSON array ["subject", numeric group ID, numeric participant ID],
-  inspect only that group’s daily hashes in the private database and
+  inspect only that group’s daily hashes (both factual and optional signal
+  namespaces, if enabled) in the private database and
   HDEL fields whose parsed record.subject equals that exact digest.
   Do not export the records or log IDs. Whole-store deletion is possible because
   this database is dedicated to GINT. Do not delete other bot data.
@@ -141,7 +204,9 @@ from ordinary Telegram forwarding/saving (screenshots remain possible).
 After dependency installation: `node --test test/gint.test.cjs`.
 
 The fixtures use synthetic IDs, timestamps, state, Redis and Telegram
-responses. No real group data or moderation actions are needed.
+responses. No real group data or moderation actions are needed. Positive and negative
+contextual-signal fixtures test the limited rules, optional notice gate,
+source date, deduplication, separate quota, private report and exclusions.
 The Redis emulator checks the logic and request contract; it is not
 a live Redis or deployment test. A dedicated disposable private Redis
 database is needed for real-service validation before activation.
