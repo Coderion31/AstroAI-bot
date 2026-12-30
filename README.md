@@ -136,7 +136,7 @@ Telegram-бот с приветствием по `/start`. Деплой на Ver
 ### Вариант А — проще (веб-интерфейс Vercel)
 
 1. Открой https://vercel.com/new
-2. Нажми **Import** у репозитория `Coderion31/xindex-bot` (сначала подключи GitHub к Vercel).
+2. Нажми **Import** у репозитория `Coderion31/AstroAI-bot` (сначала подключи GitHub к Vercel).
 3. В разделе **Environment Variables** добавь:
    - `TELEGRAM_TOKEN` — токен бота
    - `BOT_WEBHOOK_SECRET` — секрет вебхука
@@ -172,3 +172,7 @@ curl --fail-with-body --request POST \
 ## Локальный запуск
 
 Из корня проекта запусти `vercel dev` с установленным Vercel CLI и переменными окружения. Обработчик доступен по пути `/api/webhook`.
+
+## Лицензия
+
+Проект распространяется по лицензии MIT — см. [LICENSE](LICENSE).

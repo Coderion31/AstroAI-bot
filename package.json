@@ -1,8 +1,9 @@
 {
-  "name": "xindex-bot",
+  "name": "astroai-bot",
   "version": "1.0.0",
   "private": true,
-  "description": "XINDEX Bot — поиск и отправка аудио из Telegram, команды AstroAI и модерация",
+  "description": "AstroAI Bot — поиск и отправка аудио из Telegram, команды AstroAI и модерация",
+  "license": "MIT",
   "engines": {
     "node": ">=22"
   },

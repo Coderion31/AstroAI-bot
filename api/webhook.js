@@ -460,7 +460,7 @@ export default async function handler(req, res) {
     try {
       const r = await fetch(
         "https://translate.googleapis.com/translate_a/single?client=gtx&sl=ru&tl=en&dt=t&q=" + encodeURIComponent(text),
-        { headers: { "User-Agent": "Mozilla/5.0 NovaAIBot" } }
+        { headers: { "User-Agent": "Mozilla/5.0 AstroAIBot" } }
       );
       if (!r.ok) return null;
       const j = await r.json();
@@ -494,7 +494,7 @@ export default async function handler(req, res) {
     return createClipie({
       telegramToken: TELEGRAM_TOKEN, chatId, updateId: update.update_id,
       say: tgSend, defer: waitUntil,
-      cache: getCache({ namespace: "xindex-clipie-" + TELEGRAM_TOKEN.split(":")[0] })
+      cache: getCache({ namespace: "astroai-clipie-" + TELEGRAM_TOKEN.split(":")[0] })
     });
   }
 
@@ -540,7 +540,7 @@ export default async function handler(req, res) {
             "?nologo=true&width=512&height=512&seed=" + Math.floor(Math.random() * 100000);
         }
         try {
-          const imgResp = await fetch(url, { headers: { "User-Agent": "NovaAIBot/1.0 (Telegram)" }, redirect: "follow" });
+          const imgResp = await fetch(url, { headers: { "User-Agent": "AstroAIBot/1.0 (Telegram)" }, redirect: "follow" });
           if (!imgResp || !imgResp.ok) {
             lastErr = "HTTP " + (imgResp && imgResp.status || "нет ответа");
             if (attempt < MAX_TRY) { await new Promise(r => setTimeout(r, 2500)); }
@@ -626,7 +626,7 @@ export default async function handler(req, res) {
     try {
       const url = "https://gen.pollinations.ai/video/" + encodeURIComponent(genPrompt) +
         "?model=google/veo-3.1-fast&duration=4&key=" + encodeURIComponent(key);
-      const vidResp = await fetch(url, { headers: { "User-Agent": "NovaAIBot/1.0 (Telegram)" }, redirect: "follow" });
+      const vidResp = await fetch(url, { headers: { "User-Agent": "AstroAIBot/1.0 (Telegram)" }, redirect: "follow" });
       if (!vidResp || !vidResp.ok) {
         let errText = "HTTP " + (vidResp && vidResp.status || "нет ответа");
         try { const ej = await vidResp.json(); if (ej && ej.error && ej.error.message) errText = String(ej.error.message); } catch (e) {}
@@ -644,7 +644,8 @@ export default async function handler(req, res) {
         return { ok: true };
       }
       const sendErr = (sj && sj.description) || "unknown";
-      await tgSend({ text: "Видео готово, но Telegram не смог его отправить (" + sendErr + ").\nВот ссылка: " + url }).catch(function () { return null; });
+      // Не показываем ссылку сервиса: в ней может быть секретный POLLINATIONS_KEY.
+      await tgSend({ text: "Видео готово, но Telegram не смог его отправить (" + sendErr + "). Попробуй ещё раз позже." }).catch(function () { return null; });
       return { ok: true };
     } catch (e) {
       await tgSend({ text: "Ошибка видео: " + String(e && e.message || e) }).catch(function () { return null; });
@@ -716,7 +717,7 @@ export default async function handler(req, res) {
       fd.append("prompt", prompt);
       const editResp = await fetch("https://gen.pollinations.ai/v1/images/edits?model=black-forest-labs/flux-3-image&key=" + encodeURIComponent(key), {
         method: "POST",
-        headers: { "User-Agent": "NovaAIBot/1.0 (Telegram)" },
+        headers: { "User-Agent": "AstroAIBot/1.0 (Telegram)" },
         body: fd
       }).catch(function () { return null; });
       if (!editResp || !editResp.ok) {
@@ -798,7 +799,7 @@ export default async function handler(req, res) {
       const searchRes = await fetch(
         "https://ru.wikipedia.org/w/api.php?action=query&list=search&srsearch=" + enc +
         "&srlimit=3&format=json&origin=*&utf8=1",
-        { headers: { "User-Agent": "NovaAIBot/1.0 (Telegram)" } }
+        { headers: { "User-Agent": "AstroAIBot/1.0 (Telegram)" } }
       );
       const searchJson = await searchRes.json();
       const hits = searchJson && searchJson.query && searchJson.query.search ? searchJson.query.search : [];
@@ -811,7 +812,7 @@ export default async function handler(req, res) {
       const extractRes = await fetch(
         "https://ru.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=" +
         encodeURIComponent(topTitle) + "&format=json&origin=*&utf8=1&exintro=1&exlimit=1",
-        { headers: { "User-Agent": "NovaAIBot/1.0 (Telegram)" } }
+        { headers: { "User-Agent": "AstroAIBot/1.0 (Telegram)" } }
       );
       const extractJson = await extractRes.json();
       const pages = extractJson && extractJson.query && extractJson.query.pages ? extractJson.query.pages : {};
@@ -1399,7 +1400,7 @@ export default async function handler(req, res) {
 
   const stateUrl = "https://api.github.com/repos/" +
     (process.env.STATE_REPO || "Coderion31/xindex-bot-state") + "/contents/state.json";
-  const stateHeaders = { "User-Agent": "NovaAIBot" };
+  const stateHeaders = { "User-Agent": "AstroAIBot" };
   if (process.env.GITHUB_STATE_TOKEN) stateHeaders.Authorization = "Bearer " + process.env.GITHUB_STATE_TOKEN;
   let stateSha;
 
@@ -1761,12 +1762,6 @@ export default async function handler(req, res) {
     await clipieMedia().callback(update.callback_query);
     return res.status(200).json({ ok: true });
   }
-  if (update.callback_query?.data?.startsWith("track:")) {
-    await telegramMusicRequest("answerCallbackQuery", {
-      callback_query_id: update.callback_query.id, text: "Повтори поиск через /AstroAI Music."
-    }).catch(() => null);
-    return res.status(200).json({ ok: true });
-  }
   const incomingMessage = update.edited_message || update.message;
   const moderated = incomingMessage && await runModeration(incomingMessage).catch(error => {
     if (!(error instanceof BotStateError)) throw error;
@@ -1775,10 +1770,6 @@ export default async function handler(req, res) {
   });
   if (moderated) return res.status(200).json({ ok: true });
   if (update.edited_message) return res.status(200).json({ ok: true });
-  // Старые команды не должны попадать в общий ответ со справкой.
-  if (/^\s*\/novaai(?=\s|@|$)/i.test(update.message?.text ?? update.message?.caption ?? "")) {
-    return res.status(200).json({ ok: true });
-  }
   if (update.message?.caption && await handleEdit(update.message)) {
     return res.status(200).json({ ok: true });
   }
@@ -1907,16 +1898,7 @@ export default async function handler(req, res) {
     await tgSend({ text: astroWelcomeText() });
     return res.status(200).json({ ok: true });
 
-  } else if (update.callback_query?.data === "about") {
-    const { id, message } = update.callback_query;
-    await Promise.allSettled([
-      telegramMusicRequest("answerCallbackQuery", { callback_query_id: id }),
-      telegramMusicRequest("editMessageReplyMarkup", {
-        chat_id: chatId, message_id: message.message_id, reply_markup: { inline_keyboard: [] }
-      })
-    ]);
-    return res.status(200).json({ ok: true });
-  } else if (update.message && update.message.text) {
+  } else if (update.message && update.message.text && update.message.chat?.type === "private") {
     text = astroWelcomeText();
   } else {
     res.status(200).json({ ok: true });
