@@ -146,7 +146,7 @@ class App:
         self.screen("Аккаунт подключён")
         self.label("Запускай поиск в чате с @" + BOT + ". Оставь это окно открытым, пока бот ищет музыку через аккаунт.")
         self.label("Пример запроса", 11, bold=True)
-        self.label("/NovaAI Music dj peso montagem relaxante")
+        self.label("/AstroAI Music dj peso montagem relaxante")
         self.status_line()
         self.button("Открыть бота", lambda: webbrowser.open("https://t.me/" + BOT))
         self.button("Отключить и выйти из аккаунта", self.signout)

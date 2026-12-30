@@ -3,7 +3,7 @@ import { clipieConfigured, createClipie } from "../lib/clipie.cjs";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 
 // ============================================================
-// /NovaAI Calculator: безопасный калькулятор с пошаговым решением
+// /AstroAI Calculator: безопасный калькулятор с пошаговым решением
 // Собственный парсер без eval — ничего не выполняется кроме арифметики.
 // ============================================================
 var CALC_SUPERSCRIPTS = { "\u2070": "0", "\u00B9": "1", "\u00B2": "2", "\u00B3": "3", "\u2074": "4", "\u2075": "5", "\u2076": "6", "\u2077": "7", "\u2078": "8", "\u2079": "9" };
@@ -409,18 +409,18 @@ export default async function handler(req, res) {
     return r.json();
   }
 
-  // ---------- /NovaAI Calculator <пример> : калькулятор с пошаговым решением ----------
+  // ---------- /AstroAI Calculator <пример> : калькулятор с пошаговым решением ----------
   async function handleCalc(message) {
     const text = message && message.text ? String(message.text) : "";
-    const m = text.match(/^\/novaai\s+calculator(?:\s+([\s\S]+))?$/i);
+    const m = text.match(/^\/astroai\s+calculator(?:\s+([\s\S]+))?$/i);
     if (!m) return null;
 
     const helpText =
-      "🧮 <b>NovaAI Calculator</b>\n\n" +
+      "🧮 <b>AstroAI Calculator</b>\n\n" +
       "Напиши пример как обычный человек — я решу и объясню шаги:\n" +
-      "• <code>/NovaAI Calculator 2+2*2</code>\n" +
-      "• <code>/NovaAI Calculator 5²+√144</code>\n" +
-      "• <code>/NovaAI Calculator ∛27+√16</code>\n\n" +
+      "• <code>/AstroAI Calculator 2+2*2</code>\n" +
+      "• <code>/AstroAI Calculator 5²+√144</code>\n" +
+      "• <code>/AstroAI Calculator ∛27+√16</code>\n\n" +
       "<b>Просто и по-человечески:</b>\n" +
       "• Степень — надстрочно: <code>5²</code>, <code>10³</code>, <code>(2+3)²</code> (или через ^: <code>5^2</code>)\n" +
       "• Квадратный корень — <code>√144</code>\n" +
@@ -452,13 +452,13 @@ export default async function handler(req, res) {
       } else if (err.indexOf("Ожидалось") !== -1 || err.indexOf("не закончено") !== -1) {
         hint = "Похоже, в примере не хватает скобки или числа.";
       } else if (err.indexOf("Неизвестное имя") !== -1) {
-        hint = "Я понимаю числа и знаки + - * / ( ) ^ √; буквенные функции — только sin cos tan ln log abs. Пример: /NovaAI Calculator 2+2*2";
+        hint = "Я понимаю числа и знаки + - * / ( ) ^ √; буквенные функции — только sin cos tan ln log abs. Пример: /AstroAI Calculator 2+2*2";
       }
       await tgSend({
         text: "⚠️ Не смог решить: <code>" + escapeHtml(expr) + "</code>\n\n" +
           "<b>Почему:</b> " + escapeHtml(err) +
           (hint ? "\n\n💡 " + hint : "") +
-          "\n\nНапиши /NovaAI Calculator — покажу, как писать примеры."
+          "\n\nНапиши /AstroAI Calculator — покажу, как писать примеры."
       });
       return { ok: true };
     }
@@ -477,7 +477,7 @@ export default async function handler(req, res) {
     return { ok: true };
   }
 
-  // ---------- /NovaAI Pictures / Video / Edit : мультимедиа-генерация через Pollinations ----------
+  // ---------- /AstroAI Pictures / Video / Edit : мультимедиа-генерация через Pollinations ----------
   // Картинки работают и без ключа (бесплатный режим, с водяным знаком).
   // Видео и редактирование требуют API-ключ (env POLLINATIONS_KEY), иначе бот честно объяснит.
   async function translateRuToEn(text) {
@@ -523,17 +523,17 @@ export default async function handler(req, res) {
 
   async function handlePictures(message) {
     const msgText = message && message.text ? String(message.text) : "";
-    const m = msgText.match(/^\/novaai\s+pictures?(?:\s+([\s\S]+))?$/i);
+    const m = msgText.match(/^\/astroai\s+pictures?(?:\s+([\s\S]+))?$/i);
     if (!m) return null;
 
     const prompt = m[1] ? m[1].trim() : "";
     if (!prompt) {
       await tgSend({
-        text: "🎨 <b>NovaAI Pictures</b>\n\n" +
+        text: "🎨 <b>AstroAI Pictures</b>\n\n" +
           "Напиши, что сгенерировать, после команды:\n" +
-          "• <code>/NovaAI Pictures лес зимой</code>\n" +
-          "• <code>/NovaAI Pictures кот в шляпе</code>\n" +
-          "• <code>/NovaAI Pictures космический корабль</code>\n\n" +
+          "• <code>/AstroAI Pictures лес зимой</code>\n" +
+          "• <code>/AstroAI Pictures кот в шляпе</code>\n" +
+          "• <code>/AstroAI Pictures космический корабль</code>\n\n" +
           "Могу сгенерировать почти всё — просто опиши словами."
       });
       return { ok: true };
@@ -610,20 +610,20 @@ export default async function handler(req, res) {
     }
   }
 
-  // ---------- /NovaAI Video <описание> : текст → видео ----------
+  // ---------- /AstroAI Video <описание> : текст → видео ----------
   async function handleVideo(message) {
     const msgText = message && message.text ? String(message.text) : "";
-    const m = msgText.match(/^\/novaai\s+video(?:\s+([\s\S]+))?$/i);
+    const m = msgText.match(/^\/astroai\s+video(?:\s+([\s\S]+))?$/i);
     if (!m) return null;
 
     const prompt = m[1] ? m[1].trim() : "";
     if (!prompt) {
       await tgSend({
-        text: "🎬 <b>NovaAI Video</b>\n\n" +
+        text: "🎬 <b>AstroAI Video</b>\n\n" +
           "Напиши, что снять, после команды:\n" +
-          "• <code>/NovaAI Video кот идёт по снегу</code>\n" +
-          "• <code>/NovaAI Video закат на море</code>\n" +
-          "• <code>/NovaAI Video робот танцует</code>\n\n" +
+          "• <code>/AstroAI Video кот идёт по снегу</code>\n" +
+          "• <code>/AstroAI Video закат на море</code>\n" +
+          "• <code>/AstroAI Video робот танцует</code>\n\n" +
           "Сгенерирую короткое видео по описанию."
       });
       return { ok: true };
@@ -632,9 +632,9 @@ export default async function handler(req, res) {
     if (clipieConfigured()) return clipieMedia().queue("video", prompt, message);
     if (!hasPollinationsKey()) {
       await tgSend({
-        text: "🎬 <b>NovaAI Video</b>\n\n" +
+        text: "🎬 <b>AstroAI Video</b>\n\n" +
           "Видео-генерация требует API-ключ (бесплатно без ключа Pollinations видео не генерирует).\n\n" +
-          "Получи ключ на enter.pollinations.ai и добавь его в переменную <code>POLLINATIONS_KEY</code> — после этого /NovaAI Video заработает."
+          "Получи ключ на enter.pollinations.ai и добавь его в переменную <code>POLLINATIONS_KEY</code> — после этого /AstroAI Video заработает."
       });
       return { ok: true };
     }
@@ -675,20 +675,20 @@ export default async function handler(req, res) {
     }
   }
 
-  // ---------- /NovaAI Edit <что изменить> : редактирование приложенной картинки ----------
+  // ---------- /AstroAI Edit <что изменить> : редактирование приложенной картинки ----------
   async function handleEdit(message) {
     const msgText = message.caption || message.text || "";
-    const m = msgText.match(/^\/novaai\s+edit(?:\s+([\s\S]+))?$/i);
+    const m = msgText.match(/^\/astroai\s+edit(?:\s+([\s\S]+))?$/i);
     if (!m) return null;
 
     const prompt = m[1] ? m[1].trim() : "";
     if (!prompt) {
       await tgSend({
-        text: "✏️ <b>NovaAI Edit</b>\n\n" +
+        text: "✏️ <b>AstroAI Edit</b>\n\n" +
           "Отправь <b>картинку</b> с подписью:\n" +
-          "<code>/NovaAI Edit добавь луну</code>\n" +
+          "<code>/AstroAI Edit добавь луну</code>\n" +
           "или\n" +
-          "<code>/NovaAI Edit убери предмет с фона</code>\n\n" +
+          "<code>/AstroAI Edit убери предмет с фона</code>\n\n" +
           "Прикрепи фото к сообщению — я отредактирую его по твоей инструкции."
       });
       return { ok: true };
@@ -699,7 +699,7 @@ export default async function handler(req, res) {
     if (!photo) {
       await tgSend({
         text: "✏️ Чтобы отредактировать картинку, <b>прикрепи её к сообщению</b> вместе с командой:\n" +
-          "<code>/NovaAI Edit добавь луну</code>\n\n(сейчас я вижу только текст, без фото)"
+          "<code>/AstroAI Edit добавь луну</code>\n\n(сейчас я вижу только текст, без фото)"
       });
       return { ok: true };
     }
@@ -782,35 +782,35 @@ export default async function handler(req, res) {
     }
   }
 
-  // ---------- /NovaAI <запрос> : поиск по Википедии ----------
+  // ---------- /AstroAI <запрос> : поиск по Википедии ----------
   // Текст приветствия / перечня всех функций
-  function novaWelcomeText() {
+  function astroWelcomeText() {
     return (
-      "👋 <b>Привет! Я NovaAI Bot</b> — твой универсальный помощник в Telegram!\n\n" +
+      "👋 <b>Привет! Я AstroAI Bot</b> — твой универсальный помощник в Telegram!\n\n" +
       "Что я умею:\n" +
-      "🎵 <code>/NovaAI Music</code> — поиск треков в Telegram по названию или исполнителю\n" +
-      "🧮 <code>/NovaAI Calculator</code> <i>пример</i> — решу пример с объяснением по шагам (например: /NovaAI Calculator 2+2*2)\n" +
-      "🎨 <code>/NovaAI Pictures</code> <i>опиши</i> — сгенерирую картинку (например: /NovaAI Pictures лес зимой)\n" +
-      "🎬 <code>/NovaAI Video</code> <i>опиши</i> — сгенерирую видео (например: /NovaAI Video закат на море)\n" +
-      "✏️ <code>/NovaAI Edit</code> <i>что изменить</i> — отредактирую приложенное фото (нужно фото + команда)\n" +
-      "📚 <code>/NovaAI</code> <i>вопрос</i> — найду ответ (например: /NovaAI холодная война)\n" +
-      "🛡️ <code>/NovaAI admin</code> — админ-модерация группы (для админов)\n" +
+      "🎵 <code>/AstroAI Music</code> — поиск треков в Telegram по названию или исполнителю\n" +
+      "🧮 <code>/AstroAI Calculator</code> <i>пример</i> — решу пример с объяснением по шагам (например: /AstroAI Calculator 2+2*2)\n" +
+      "🎨 <code>/AstroAI Pictures</code> <i>опиши</i> — сгенерирую картинку (например: /AstroAI Pictures лес зимой)\n" +
+      "🎬 <code>/AstroAI Video</code> <i>опиши</i> — сгенерирую видео (например: /AstroAI Video закат на море)\n" +
+      "✏️ <code>/AstroAI Edit</code> <i>что изменить</i> — отредактирую приложенное фото (нужно фото + команда)\n" +
+      "📚 <code>/AstroAI</code> <i>вопрос</i> — найду ответ (например: /AstroAI холодная война)\n" +
+      "🛡️ <code>/AstroAI admin</code> — админ-модерация группы (для админов)\n" +
       "📨 Любое сообщение в личку — перешлю в настроенный чат\n\n" +
-      "Нажми /start или напиши /NovaAI start — и я снова всё расскажу."
+      "Нажми /start или напиши /AstroAI start — и я снова всё расскажу."
     );
   }
 
-  async function handleNova(text) {
-    const m = text.match(/^\/novaai(?:\s+([\s\S]+))?$/i);
+  async function handleAstro(text) {
+    const m = text.match(/^\/astroai(?:\s+([\s\S]+))?$/i);
     if (!m) return null;
     const query = m[1] ? m[1].trim() : "";
-    // /NovaAI start (или help/помощь) — поздороваться и рассказать о функциях
+    // /AstroAI start (или help/помощь) — поздороваться и рассказать о функциях
     if (/^(start|старт|help|помощь|справка|команды|menu|меню)$/i.test(query)) {
-      await tgSend({ text: novaWelcomeText() });
+      await tgSend({ text: astroWelcomeText() });
       return { ok: true };
     }
     if (!query) {
-      await tgSend({ text: "Напиши вопрос после команды.\nПример: /NovaAI холодная война\nА /NovaAI start — приветствие и список функций." });
+      await tgSend({ text: "Напиши вопрос после команды.\nПример: /AstroAI холодная война\nА /AstroAI start — приветствие и список функций." });
       return { ok: true };
     }
 
@@ -884,7 +884,7 @@ export default async function handler(req, res) {
 
   // ---------- Администрирование чатов: авто-модерация мата, предупреждения, мут/бан ----------
   // Бот сам знает типовые маты/грубости (встроенный словарь) и включает модерацию автоматически.
-  // Админы могут добавлять свои слова через /NovaAI admin add и отключать через /NovaAI admin off.
+  // Админы могут добавлять свои слова через /AstroAI admin add и отключать через /AstroAI admin off.
   // Эскалация: 1–2 предупреждения → мут 3 часа → бан 1 день → бан 7 дней → бан 30 дней → вечный.
   const MOD_PENALTIES = [
     { warn: 3, type: "mute", hours: 3, label: "мут на 3 часа" },
@@ -1022,14 +1022,14 @@ export default async function handler(req, res) {
 
   async function handleAdminCommand(message) {
     const msgText = message && message.text ? String(message.text) : "";
-    const m = msgText.match(/^\/novaai\s+admin(?:\s+([\s\S]+))?$/i);
+    const m = msgText.match(/^\/astroai\s+admin(?:\s+([\s\S]+))?$/i);
     if (!m) return null;
     const rest = (m[1] || "").trim();
     const chat = message.chat || {};
     const from = message.from || {};
     // Только группы и админы
     if (chat.type === "private") {
-      await tgSend({ text: "Команда /NovaAI admin работает только в группах, где я админ." }).catch(function () { return null; });
+      await tgSend({ text: "Команда /AstroAI admin работает только в группах, где я админ." }).catch(function () { return null; });
       return { ok: true };
     }
     const chatId = String(chat.id);
@@ -1046,7 +1046,7 @@ export default async function handler(req, res) {
     if (sub === "on") {
       cs.enabled = true;
       await stateWrite(st);
-      await tgSend({ text: "🛡️ Модерация включена. Проверь настройки командой /NovaAI admin list." }).catch(function () { return null; });
+      await tgSend({ text: "🛡️ Модерация включена. Проверь настройки командой /AstroAI admin list." }).catch(function () { return null; });
       return { ok: true };
     }
     if (sub === "off") {
@@ -1064,14 +1064,14 @@ export default async function handler(req, res) {
       const status = cs.adsEnabled === false ? "выключено" : "включено";
       await tgSend({
         text: "Распознавание рекламы " + status + (cs.enabled ? "." : ". Общая модерация чата выключена.") +
-          "\nКоманды: <code>/NovaAI admin ads on</code> и <code>/NovaAI admin ads off</code>."
+          "\nКоманды: <code>/AstroAI admin ads on</code> и <code>/AstroAI admin ads off</code>."
       }).catch(() => null);
       return { ok: true };
     }
     if (sub === "add") {
       const word = parts.slice(1).join(" ").trim().toLowerCase();
       if (!word) {
-        await tgSend({ text: "Напиши слово после add: <code>/NovaAI admin add дурак</code>" }).catch(function () { return null; });
+        await tgSend({ text: "Напиши слово после add: <code>/AstroAI admin add дурак</code>" }).catch(function () { return null; });
         return { ok: true };
       }
       if (cs.words.indexOf(word) === -1) cs.words.push(word);
@@ -1124,7 +1124,7 @@ export default async function handler(req, res) {
     if (sub === "unmute") {
       const userId = (parts[1] || "").replace(/[^0-9-]/g, "");
       if (!userId) {
-        await tgSend({ text: "Укажи ID: <code>/NovaAI admin unmute ID</code>" }).catch(function () { return null; });
+        await tgSend({ text: "Укажи ID: <code>/AstroAI admin unmute ID</code>" }).catch(function () { return null; });
         return { ok: true };
       }
       const r = await tgUnmute(chatId, userId);
@@ -1139,7 +1139,7 @@ export default async function handler(req, res) {
     if (sub === "unban") {
       const userId = (parts[1] || "").replace(/[^0-9-]/g, "");
       if (!userId) {
-        await tgSend({ text: "Укажи ID: <code>/NovaAI admin unban ID</code>" }).catch(function () { return null; });
+        await tgSend({ text: "Укажи ID: <code>/AstroAI admin unban ID</code>" }).catch(function () { return null; });
         return { ok: true };
       }
       const r = await tgUnban(chatId, userId);
@@ -1158,7 +1158,7 @@ export default async function handler(req, res) {
     if (sub === "pardon") {
       const userId = (parts[1] || "").replace(/[^0-9-]/g, "");
       if (!userId) {
-        await tgSend({ text: "Укажи ID: <code>/NovaAI admin pardon ID</code>" }).catch(function () { return null; });
+        await tgSend({ text: "Укажи ID: <code>/AstroAI admin pardon ID</code>" }).catch(function () { return null; });
         return { ok: true };
       }
       // Снимаем и мут, и бан (оба вызова безопасны — несуществующие игнорируются), плюс обнуляем счётчик
@@ -1189,20 +1189,20 @@ export default async function handler(req, res) {
     await tgSend({
       text: "🛡️ <b>Админ-модерация</b>\n\n" +
         "Модерация автоматически распознаёт рекламу, мат и грубость.\n\n" +
-        "• <code>/NovaAI admin ads on</code> — включить проверку рекламы\n" +
-        "• <code>/NovaAI admin ads off</code> — выключить проверку рекламы\n" +
-        "• <code>/NovaAI admin off</code> — выключить авто-модерацию\n" +
-        "• <code>/NovaAI admin on</code> — включить снова\n" +
-        "• <code>/NovaAI admin add слово</code> — добавить своё слово\n" +
-        "• <code>/NovaAI admin remove слово</code> — убрать слово\n" +
-        "• <code>/NovaAI admin list</code> — статус и список\n" +
-        "• <code>/NovaAI admin punishments</code> — кто и сколько нарушал\n\n" +
+        "• <code>/AstroAI admin ads on</code> — включить проверку рекламы\n" +
+        "• <code>/AstroAI admin ads off</code> — выключить проверку рекламы\n" +
+        "• <code>/AstroAI admin off</code> — выключить авто-модерацию\n" +
+        "• <code>/AstroAI admin on</code> — включить снова\n" +
+        "• <code>/AstroAI admin add слово</code> — добавить своё слово\n" +
+        "• <code>/AstroAI admin remove слово</code> — убрать слово\n" +
+        "• <code>/AstroAI admin list</code> — статус и список\n" +
+        "• <code>/AstroAI admin punishments</code> — кто и сколько нарушал\n\n" +
         "Работа с наказаниями (по ID пользователя):\n" +
-        "• <code>/NovaAI admin unmute ID</code> — снять мут\n" +
-        "• <code>/NovaAI admin unban ID</code> — разбанить\n" +
-        "• <code>/NovaAI admin pardon ID</code> — полное помилование (мут+бан+предупреждения)\n" +
-        "• <code>/NovaAI admin warn ID</code> — обнулить предупреждения\n" +
-        "• <code>/NovaAI admin reset</code> — сбросить свои слова и счётчики\n\n" +
+        "• <code>/AstroAI admin unmute ID</code> — снять мут\n" +
+        "• <code>/AstroAI admin unban ID</code> — разбанить\n" +
+        "• <code>/AstroAI admin pardon ID</code> — полное помилование (мут+бан+предупреждения)\n" +
+        "• <code>/AstroAI admin warn ID</code> — обнулить предупреждения\n" +
+        "• <code>/AstroAI admin reset</code> — сбросить свои слова и счётчики\n\n" +
         "Реклама: 1-й раз — предупреждение, 2-й — мут 3 часа, 3-й — бессрочный бан.\n" +
         "Запрещённые слова: 1–2 — предупреждения, 3-й — мут 3 часа, дальше баны на 1, 7 и 30 дней и бессрочный."
     }).catch(function () { return null; });
@@ -1455,7 +1455,7 @@ export default async function handler(req, res) {
     }
   }
 
-  // ---------- /NovaAI Music ----------
+  // ---------- /AstroAI Music ----------
   const MUSIC_PROMPT = "Какой трек найти? Напиши «Исполнитель — название» или только название.";
   const MUSIC_LIMIT = 25 * 1024 * 1024;
   const AUDIO_EXTENSION = /\.(mp3|m4a|ogg|oga|opus|wav|flac|aac)$/i;
@@ -1463,7 +1463,7 @@ export default async function handler(req, res) {
   const MUSIC_HEADERS = { "User-Agent": "XINDEXBot/1.0 (https://github.com/Coderion31/xindex-bot)" };
 
   async function handleMusic(message) {
-    const command = message.text.trim().match(/^\/novaai\s+music(?:\s+([\s\S]+))?$/i);
+    const command = message.text.trim().match(/^\/astroai\s+music(?:\s+([\s\S]+))?$/i);
     const reply = message.reply_to_message;
     const addressed = String(reply?.from?.id) === TELEGRAM_TOKEN.split(":")[0] &&
       (reply.text === MUSIC_PROMPT || reply.text === "Название музыки?");
@@ -1910,7 +1910,7 @@ export default async function handler(req, res) {
     if (result === "full") return say("В библиотеке этого чата уже 200 треков.");
     if (result !== "saved") return say("Не удалось сохранить аудио в библиотеке. Попробуй ещё раз.");
     return say("🎵 Сохранил в этом чате <b>" + escapeHtml([artist, title].filter(Boolean).join(" — ")) +
-      "</b>. Чтобы получить файл, напиши <code>/NovaAI Music " + escapeHtml([artist, title].filter(Boolean).join(" — ")) + "</code>.");
+      "</b>. Чтобы получить файл, напиши <code>/AstroAI Music " + escapeHtml([artist, title].filter(Boolean).join(" — ")) + "</code>.");
   }
 
   async function sendMusicFromLibrary(query, thread) {
@@ -1996,7 +1996,7 @@ export default async function handler(req, res) {
     if (!query.artist && best[0].score === 2 && artists.length > 1) {
       await say("Нашёл треки с таким названием у разных исполнителей: " +
         artists.slice(0, 5).map(escapeHtml).join(", ") +
-        ".\nУточни запрос: /NovaAI Music Исполнитель — название");
+        ".\nУточни запрос: /AstroAI Music Исполнитель — название");
       return;
     }
 
@@ -2196,16 +2196,16 @@ export default async function handler(req, res) {
       return;
     }
 
-    if (/^\/novaai\s+clipie\s*$/i.test(update.message.text)) {
+    if (/^\/astroai\s+clipie\s*$/i.test(update.message.text)) {
       await tgSend({
         text: clipieConfigured()
-          ? "Clipie подключён. Команды: /NovaAI Pictures, /NovaAI Video и /NovaAI Edit."
+          ? "Clipie подключён. Команды: /AstroAI Pictures, /AstroAI Video и /AstroAI Edit."
           : "Для Clipie ещё нужен действующий ключ в настройках бота."
       });
       return res.status(200).json({ ok: true });
     }
 
-    // Режим музыки — проверяем раньше, чтобы /NovaAI Music не ушёл в Wikipedia
+    // Режим музыки — проверяем раньше, чтобы /AstroAI Music не ушёл в Wikipedia
     const music = await handleMusic(update.message);
     if (music) {
       res.status(200).json({ ok: true });
@@ -2236,12 +2236,12 @@ export default async function handler(req, res) {
       return;
     }
 
-    const nova = await handleNova(update.message.text);
-    if (nova) {
+    const astro = await handleAstro(update.message.text);
+    if (astro) {
       res.status(200).json({ ok: true });
       return;
     }
-    // КОМАНДЫ (кроме /NovaAI) обрабатываются ниже как обычно
+    // КОМАНДЫ (кроме /AstroAI) обрабатываются ниже как обычно
   }
 
   // --- Пересылка личных сообщений в группу/канал ---
@@ -2301,7 +2301,7 @@ export default async function handler(req, res) {
   }
 
   if (update.message && update.message.text === "/start") {
-    await tgSend({ text: novaWelcomeText() });
+    await tgSend({ text: astroWelcomeText() });
     return res.status(200).json({ ok: true });
 
   } else if (update.callback_query?.data === "about") {
@@ -2315,16 +2315,16 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   } else if (update.message && update.message.text) {
     text =
-      "Привет! Я бот NovaAI.\n\n" +
+      "Привет! Я бот AstroAI.\n\n" +
       "Команды:\n" +
       "/start — приветствие и список команд\n" +
-      "/NovaAI Music — найти трек в Telegram\n" +
-      "/NovaAI Calculator &lt;пример&gt; — решить пример с объяснением (например: /NovaAI Calculator (8-3)*4^2)\n" +
-      "/NovaAI Pictures &lt;опиши&gt; — сгенерировать картинку (например: /NovaAI Pictures кот в шляпе)\n" +
-      "/NovaAI Video &lt;опиши&gt; — сгенерировать видео (например: /NovaAI Video закат на море)\n" +
-      "/NovaAI Edit &lt;что изменить&gt; — отредактировать приложенную картинку\n" +
-      "/NovaAI &lt;вопрос&gt; — я найду ответ\n" +
-      "/NovaAI admin — админ-модерация группы (для админов)\n" +
+      "/AstroAI Music — найти трек в Telegram\n" +
+      "/AstroAI Calculator &lt;пример&gt; — решить пример с объяснением (например: /AstroAI Calculator (8-3)*4^2)\n" +
+      "/AstroAI Pictures &lt;опиши&gt; — сгенерировать картинку (например: /AstroAI Pictures кот в шляпе)\n" +
+      "/AstroAI Video &lt;опиши&gt; — сгенерировать видео (например: /AstroAI Video закат на море)\n" +
+      "/AstroAI Edit &lt;что изменить&gt; — отредактировать приложенную картинку\n" +
+      "/AstroAI &lt;вопрос&gt; — я найду ответ\n" +
+      "/AstroAI admin — админ-модерация группы (для админов)\n" +
       "/forward_info — узнать ID группы/канала для пересылки\n\n" +
       "Напиши что-нибудь в личку — перешлю твоё сообщение в группу/канал.";
   } else {
