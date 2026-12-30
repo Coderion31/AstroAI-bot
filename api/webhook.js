@@ -1,5 +1,5 @@
 import { getCache, waitUntil } from "@vercel/functions";
-import { clipieConfigured, createClipie } from "../lib/clipie.cjs";
+import freeMedia from "../lib/free-media.cjs";
 import jukeboxCatalog from "../lib/jukebox-catalog.cjs";
 import gintModule from "../lib/gint.cjs";
 
@@ -503,311 +503,14 @@ export default async function handler(req, res) {
     return { ok: true };
   }
 
-  // ---------- /AstroAI Pictures / Video / Edit : мультимедиа-генерация через Pollinations ----------
-  // Картинки работают и без ключа (бесплатный режим, с водяным знаком).
-  // Видео и редактирование требуют API-ключ (env POLLINATIONS_KEY), иначе бот честно объяснит.
-  async function translateRuToEn(text) {
-    try {
-      const r = await fetch(
-        "https://translate.googleapis.com/translate_a/single?client=gtx&sl=ru&tl=en&dt=t&q=" + encodeURIComponent(text),
-        { headers: { "User-Agent": "Mozilla/5.0 AstroAIBot" } }
-      );
-      if (!r.ok) return null;
-      const j = await r.json();
-      if (j && j[0] && j[0][0] && j[0][0][0]) {
-        const tr = String(j[0][0][0]).trim();
-        return tr || null;
-      }
-      return null;
-    } catch (e) { return null; }
-  }
-
-  function hasPollinationsKey() {
-    return !!(process.env.POLLINATIONS_KEY && String(process.env.POLLINATIONS_KEY).trim());
-  }
-
-  async function sendMediaFile(kind, blob, filename, caption) {
-    const isVideo = kind === "video";
-    const fd = new FormData();
-    fd.append("chat_id", String(chatId));
-    if (caption) fd.append("caption", caption);
-    fd.append(isVideo ? "video" : "photo", blob, filename);
-    const sendR = await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/send" + (isVideo ? "Video" : "Photo"), {
-      method: "POST",
-      body: fd
-    }).catch(function () { return null; });
-    const sj = sendR ? await sendR.json().catch(function () { return null; }) : null;
-    return sj;
-  }
-
-  function clipieMedia() {
-    return createClipie({
-      telegramToken: TELEGRAM_TOKEN, chatId, updateId: update.update_id,
-      say: tgSend, defer: waitUntil,
-      cache: getCache({ namespace: "astroai-clipie-" + TELEGRAM_TOKEN.split(":")[0] })
-    });
-  }
-
-  async function handlePictures(message) {
-    const msgText = message && message.text ? String(message.text) : "";
-    const m = msgText.match(/^\/astroai\s+pictures?(?:\s+([\s\S]+))?$/i);
-    if (!m) return null;
-
-    const prompt = m[1] ? m[1].trim() : "";
-    if (!prompt) {
-      await tgSend({
-        text: "🎨 <b>AstroAI Pictures</b>\n\n" +
-          "Напиши, что сгенерировать, после команды:\n" +
-          "• <code>/AstroAI Pictures лес зимой</code>\n" +
-          "• <code>/AstroAI Pictures кот в шляпе</code>\n" +
-          "• <code>/AstroAI Pictures космический корабль</code>\n\n" +
-          "Могу сгенерировать почти всё — просто опиши словами."
-      });
-      return { ok: true };
-    }
-
-    if (clipieConfigured()) return clipieMedia().queue("image", prompt, message);
-    await tgSend({ text: "🎨 Генерирую картинку…" }).catch(function () { return null; });
-
-    // Русский запрос переводим на английский — так генератор понимает точнее
-    let genPrompt = prompt;
-    const en = await translateRuToEn(prompt);
-    if (en) genPrompt = en;
-
-    try {
-      const MAX_TRY = 3;
-      let lastErr = "";
-      let blob = null;
-      for (let attempt = 1; attempt <= MAX_TRY; attempt++) {
-        // С ключом — качественные модели и без водяного знака; без ключа — бесплатный режим (сознательно оставляем nologo=true)
-        let url;
-        if (hasPollinationsKey()) {
-          url = "https://gen.pollinations.ai/image/" + encodeURIComponent(genPrompt) +
-            "?model=black-forest-labs/flux.1-schnell&width=1024&height=1024&seed=" + Math.floor(Math.random() * 100000) +
-            "&key=" + encodeURIComponent(String(process.env.POLLINATIONS_KEY).trim());
-        } else {
-          url = "https://image.pollinations.ai/prompt/" + encodeURIComponent(genPrompt) +
-            "?nologo=true&width=512&height=512&seed=" + Math.floor(Math.random() * 100000);
-        }
-        try {
-          const imgResp = await fetch(url, { headers: { "User-Agent": "AstroAIBot/1.0 (Telegram)" }, redirect: "follow" });
-          if (!imgResp || !imgResp.ok) {
-            lastErr = "HTTP " + (imgResp && imgResp.status || "нет ответа");
-            if (attempt < MAX_TRY) { await new Promise(r => setTimeout(r, 2500)); }
-            continue;
-          }
-          const b = await imgResp.blob();
-          if (!b || b.size < 1000) {
-            lastErr = "пустая картинка";
-            if (attempt < MAX_TRY) { await new Promise(r => setTimeout(r, 2500)); }
-            continue;
-          }
-          blob = b;
-          break;
-        } catch (e2) {
-          lastErr = String(e2 && e2.message || e2);
-          if (attempt < MAX_TRY) { await new Promise(r => setTimeout(r, 2500)); }
-        }
-      }
-
-      if (!blob) {
-        let extra = "";
-        if (!hasPollinationsKey()) {
-          extra = "\n\n💡 Без ключа генерация ограничена (водяной знак, очередь). Чтобы получать картинки без знака и быстрее — нужен ключ Pollinations (env POLLINATIONS_KEY).";
-        }
-        await tgSend({
-          text: "⚠️ Не получилось сгенерировать картинку (" + lastErr + ").\n" +
-            "Сервис генерации иногда занят — попробуй через минуту или напиши запрос проще." + extra
-        }).catch(function () { return null; });
-        return { ok: true };
-      }
-
-      const sj = await sendMediaFile("photo", blob, "image.jpg", "🎨 " + prompt);
-      if (sj && sj.ok) {
-        return { ok: true };
-      }
-      const sendErr = (sj && sj.description) || "unknown";
-      await tgSend({
-        text: "Картинка готова, но Telegram не смог её отправить (" + sendErr + ").\nВот ссылка: " + (hasPollinationsKey() ? "https://gen.pollinations.ai/image/" + encodeURIComponent(genPrompt) + "?model=black-forest-labs/flux.1-schnell" : "https://image.pollinations.ai/prompt/" + encodeURIComponent(genPrompt) + "?nologo=true&width=512&height=512")
-      }).catch(function () { return null; });
-      return { ok: true };
-    } catch (e) {
-      await tgSend({ text: "Ошибка генерации: " + String(e && e.message || e) }).catch(function () { return null; });
-      return { ok: true };
-    }
-  }
-
-  // ---------- /AstroAI Video <описание> : текст → видео ----------
-  async function handleVideo(message) {
-    const msgText = message && message.text ? String(message.text) : "";
-    const m = msgText.match(/^\/astroai\s+video(?:\s+([\s\S]+))?$/i);
-    if (!m) return null;
-
-    const prompt = m[1] ? m[1].trim() : "";
-    if (!prompt) {
-      await tgSend({
-        text: "🎬 <b>AstroAI Video</b>\n\n" +
-          "Напиши, что снять, после команды:\n" +
-          "• <code>/AstroAI Video кот идёт по снегу</code>\n" +
-          "• <code>/AstroAI Video закат на море</code>\n" +
-          "• <code>/AstroAI Video робот танцует</code>\n\n" +
-          "Сгенерирую короткое видео по описанию."
-      });
-      return { ok: true };
-    }
-
-    if (clipieConfigured()) return clipieMedia().queue("video", prompt, message);
-    if (!hasPollinationsKey()) {
-      await tgSend({
-        text: "🎬 <b>AstroAI Video</b>\n\n" +
-          "Видео-генерация требует API-ключ (бесплатно без ключа Pollinations видео не генерирует).\n\n" +
-          "Получи ключ на enter.pollinations.ai и добавь его в переменную <code>POLLINATIONS_KEY</code> — после этого /AstroAI Video заработает."
-      });
-      return { ok: true };
-    }
-
-    await tgSend({ text: "🎬 Генерирую видео (это может занять до минуты)…" }).catch(function () { return null; });
-
-    let genPrompt = prompt;
-    const en = await translateRuToEn(prompt);
-    if (en) genPrompt = en;
-    const key = String(process.env.POLLINATIONS_KEY).trim();
-
-    try {
-      const url = "https://gen.pollinations.ai/video/" + encodeURIComponent(genPrompt) +
-        "?model=google/veo-3.1-fast&duration=4&key=" + encodeURIComponent(key);
-      const vidResp = await fetch(url, { headers: { "User-Agent": "AstroAIBot/1.0 (Telegram)" }, redirect: "follow" });
-      if (!vidResp || !vidResp.ok) {
-        let errText = "HTTP " + (vidResp && vidResp.status || "нет ответа");
-        try { const ej = await vidResp.json(); if (ej && ej.error && ej.error.message) errText = String(ej.error.message); } catch (e) {}
-        await tgSend({ text: "⚠️ Не получилось сгенерировать видео (" + errText + ").\nПроверь ключ POLLINATIONS_KEY или попробуй позже." }).catch(function () { return null; });
-        return { ok: true };
-      }
-      const blob = await vidResp.blob();
-      if (!blob || blob.size < 1000) {
-        await tgSend({ text: "Видео пустое — попробуй ещё раз." }).catch(function () { return null; });
-        return { ok: true };
-      }
-
-      const sj = await sendMediaFile("video", blob, "video.mp4", "🎬 " + prompt);
-      if (sj && sj.ok) {
-        return { ok: true };
-      }
-      const sendErr = (sj && sj.description) || "unknown";
-      // Не показываем ссылку сервиса: в ней может быть секретный POLLINATIONS_KEY.
-      await tgSend({ text: "Видео готово, но Telegram не смог его отправить (" + sendErr + "). Попробуй ещё раз позже." }).catch(function () { return null; });
-      return { ok: true };
-    } catch (e) {
-      await tgSend({ text: "Ошибка видео: " + String(e && e.message || e) }).catch(function () { return null; });
-      return { ok: true };
-    }
-  }
-
-  // ---------- /AstroAI Edit <что изменить> : редактирование приложенной картинки ----------
-  async function handleEdit(message) {
-    const msgText = message.caption || message.text || "";
-    const m = msgText.match(/^\/astroai\s+edit(?:\s+([\s\S]+))?$/i);
-    if (!m) return null;
-
-    const prompt = m[1] ? m[1].trim() : "";
-    if (!prompt) {
-      await tgSend({
-        text: "✏️ <b>AstroAI Edit</b>\n\n" +
-          "Отправь <b>картинку</b> с подписью:\n" +
-          "<code>/AstroAI Edit добавь луну</code>\n" +
-          "или\n" +
-          "<code>/AstroAI Edit убери предмет с фона</code>\n\n" +
-          "Прикрепи фото к сообщению — я отредактирую его по твоей инструкции."
-      });
-      return { ok: true };
-    }
-
-    // Нужна приложенная картинка от пользователя
-    const photo = message.photo?.at(-1) || (clipieConfigured() ? message.reply_to_message?.photo?.at(-1) : null);
-    if (!photo) {
-      await tgSend({
-        text: "✏️ Чтобы отредактировать картинку, <b>прикрепи её к сообщению</b> вместе с командой:\n" +
-          "<code>/AstroAI Edit добавь луну</code>\n\n(сейчас я вижу только текст, без фото)"
-      });
-      return { ok: true };
-    }
-
-    if (clipieConfigured()) return clipieMedia().queue("image", prompt, message, photo);
-    if (!hasPollinationsKey()) {
-      await tgSend({
-        text: "✏️ Редактирование картинок требует API-ключ (бесплатно без ключа Pollinations редактирование не работает).\n\n" +
-          "Получи ключ на enter.pollinations.ai и добавь его в переменную <code>POLLINATIONS_KEY</code>."
-      });
-      return { ok: true };
-    }
-
-    await tgSend({ text: "✏️ Редактирую картинку…" }).catch(function () { return null; });
-    const key = String(process.env.POLLINATIONS_KEY).trim();
-
-    try {
-      // Скачиваем присланное фото из Telegram
-      const fileR = await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/getFile?file_id=" + photo.file_id)
-        .catch(function () { return null; });
-      const fj = fileR ? await fileR.json().catch(function () { return null; }) : null;
-      if (!fj || !fj.ok || !fj.result || !fj.result.file_path) {
-        await tgSend({ text: "Не смог получить приложенное фото." }).catch(function () { return null; });
-        return { ok: true };
-      }
-      const fileUrl = "https://api.telegram.org/file/bot" + TELEGRAM_TOKEN + "/" + fj.result.file_path;
-      const imgResp = await fetch(fileUrl).catch(function () { return null; });
-      if (!imgResp || !imgResp.ok) {
-        await tgSend({ text: "Не смог скачать фото из Telegram." }).catch(function () { return null; });
-        return { ok: true };
-      }
-      const imgBlob = await imgResp.blob();
-
-      // Отправляем на редактирование (image + prompt)
-      const fd = new FormData();
-      fd.append("image", imgBlob, "source.jpg");
-      fd.append("prompt", prompt);
-      const editResp = await fetch("https://gen.pollinations.ai/v1/images/edits?model=black-forest-labs/flux-3-image&key=" + encodeURIComponent(key), {
-        method: "POST",
-        headers: { "User-Agent": "AstroAIBot/1.0 (Telegram)" },
-        body: fd
-      }).catch(function () { return null; });
-      if (!editResp || !editResp.ok) {
-        let errText = "HTTP " + (editResp && editResp.status || "нет ответа");
-        try { const ej = await editResp.json(); if (ej && ej.error && ej.error.message) errText = String(ej.error.message); } catch (e) {}
-        await tgSend({ text: "⚠️ Не получилось отредактировать (" + errText + ").\nПроверь ключ POLLINATIONS_KEY или попробуй позже." }).catch(function () { return null; });
-        return { ok: true };
-      }
-
-      let resultBlob;
-      // OpenAI-совместимый эндпоинт может вернуть JSON с b64_json
-      if ((editResp.headers.get("content-type") || "").indexOf("application/json") !== -1) {
-        const jr = await editResp.json().catch(function () { return null; });
-        let b64 = "";
-        if (jr && jr.data && jr.data[0]) b64 = jr.data[0].b64_json || "";
-        if (b64) {
-          const bin = atob(b64);
-          const bytes = new Uint8Array(bin.length);
-          for (let bi = 0; bi < bin.length; bi++) bytes[bi] = bin.charCodeAt(bi);
-          resultBlob = new Blob([bytes], { type: "image/jpeg" });
-        }
-      } else {
-        resultBlob = await editResp.blob();
-      }
-      if (!resultBlob || resultBlob.size < 1000) {
-        await tgSend({ text: "Результат редактирования пустой — попробуй ещё раз." }).catch(function () { return null; });
-        return { ok: true };
-      }
-
-      const sj = await sendMediaFile("photo", resultBlob, "edit.jpg", "✏️ " + prompt);
-      if (sj && sj.ok) {
-        return { ok: true };
-      }
-      const sendErr = (sj && sj.description) || "unknown";
-      await tgSend({ text: "Готово, но Telegram не смог отправить результат (" + sendErr + ")." }).catch(function () { return null; });
-      return { ok: true };
-    } catch (e) {
-      await tgSend({ text: "Ошибка редактирования: " + String(e && e.message || e) }).catch(function () { return null; });
-      return { ok: true };
-    }
+  // ---------- /AstroAI Pictures / Video / Edit: только бесплатный режим ----------
+  function handleMedia(message) {
+    const botUsername = process.env.BOT_USERNAME || "AstroAI_1324bot";
+    if (!freeMedia.command(message, botUsername)) return false;
+    // Acknowledge Telegram promptly; the single bounded generation runs in this invocation.
+    waitUntil(freeMedia.handleMedia(message, { send: tgSend, token: TELEGRAM_TOKEN, botUsername })
+      .catch(() => console.warn("Free media delivery unavailable")));
+    return true;
   }
 
   // ---------- /AstroAI <запрос> : поиск по Википедии ----------
@@ -821,13 +524,13 @@ export default async function handler(req, res) {
       "Решит пример и объяснит решение по шагам.\n\n" +
       "🎨 <b>Картинка</b>\n" +
       "<code>/AstroAI Pictures кот в шляпе</code>\n" +
-      "Создаст изображение по описанию.\n\n" +
+      "Бесплатная генерация SANA, до 768×768 при доступности сервиса.\n\n" +
       "🎬 <b>Видео</b>\n" +
       "<code>/AstroAI Video закат на море</code>\n" +
-      "Создаст короткое видео.\n\n" +
+      "Бесплатный видеогенератор пока не подключён.\n\n" +
       "✏️ <b>Редактирование фото</b>\n" +
       "<code>/AstroAI Edit добавь луну</code>\n" +
-      "Изменит приложенное фото.\n\n" +
+      "Бесплатный редактор пока не подключён.\n\n" +
       "🎵 <b>Музыка</b>\n" +
       "<code>/AstroAI Music DJ PESO — MONTAGEM RELAXANTE</code>\n" +
       "Найдёт трек в Telegram.\n\n" +
@@ -1853,7 +1556,11 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   }
   if (update.callback_query?.data?.startsWith("clp:")) {
-    await clipieMedia().callback(update.callback_query);
+    await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/answerCallbackQuery", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ callback_query_id: update.callback_query.id, text: "Платная генерация отключена." }),
+      signal: AbortSignal.timeout(3000)
+    }).catch(() => null);
     return res.status(200).json({ ok: true });
   }
   const incomingMessage = update.edited_message || update.message;
@@ -1865,7 +1572,7 @@ export default async function handler(req, res) {
   });
   if (moderated || gintHandled) return res.status(200).json({ ok: true });
   if (update.edited_message) return res.status(200).json({ ok: true });
-  if (update.message?.caption && await handleEdit(update.message)) {
+  if (update.message?.caption && handleMedia(update.message)) {
     return res.status(200).json({ ok: true });
   }
   if (update.message && update.message.text) {
@@ -1887,9 +1594,7 @@ export default async function handler(req, res) {
 
     if (/^\/astroai\s+clipie\s*$/i.test(update.message.text)) {
       await tgSend({
-        text: clipieConfigured()
-          ? "Clipie подключён. Команды: /AstroAI Pictures, /AstroAI Video и /AstroAI Edit."
-          : "Для Clipie ещё нужен действующий ключ в настройках бота."
+        text: "Платный Clipie отключён. Pictures использует только бесплатный SANA."
       });
       return res.status(200).json({ ok: true });
     }
@@ -1907,20 +1612,7 @@ export default async function handler(req, res) {
       return;
     }
 
-    const pictures = await handlePictures(update.message);
-    if (pictures) {
-      res.status(200).json({ ok: true });
-      return;
-    }
-
-    const video = await handleVideo(update.message);
-    if (video) {
-      res.status(200).json({ ok: true });
-      return;
-    }
-
-    const edit = await handleEdit(update.message);
-    if (edit) {
+    if (handleMedia(update.message)) {
       res.status(200).json({ ok: true });
       return;
     }
