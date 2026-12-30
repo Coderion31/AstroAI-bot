@@ -1402,21 +1402,40 @@ export default async function handler(req, res) {
   if (process.env.GITHUB_STATE_TOKEN) stateHeaders.Authorization = "Bearer " + process.env.GITHUB_STATE_TOKEN;
   let stateSha;
 
+  class BotStateError extends Error {
+    constructor(operation, status) {
+      super("Cannot " + operation + " bot state" + (status ? ": HTTP " + status : ""));
+      this.status = status;
+    }
+  }
+
+  async function fetchState(operation, options) {
+    return fetch(stateUrl, { ...options, signal: AbortSignal.timeout(5000) }).catch(() => {
+      throw new BotStateError(operation);
+    });
+  }
+
   async function stateRead() {
-    const response = await fetch(stateUrl, { headers: stateHeaders });
+    const response = await fetchState("read", { headers: stateHeaders });
     if (response.status === 404) {
       stateSha = undefined;
       return {};
     }
-    if (!response.ok) throw new Error("Cannot read bot state: HTTP " + response.status);
-    const file = await response.json();
-    if (!file.sha) throw new Error("Missing bot state revision");
-    stateSha = file.sha;
-    return JSON.parse(b64dec(file.content));
+    if (!response.ok) throw new BotStateError("read", response.status);
+    try {
+      const file = await response.json();
+      if (!file.sha) throw new BotStateError("read");
+      const data = JSON.parse(b64dec(file.content));
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new BotStateError("read");
+      stateSha = file.sha;
+      return data;
+    } catch {
+      throw new BotStateError("read");
+    }
   }
 
   async function stateWrite(obj) {
-    const response = await fetch(stateUrl, {
+    const response = await fetchState("save", {
       method: "PUT",
       headers: { ...stateHeaders, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1425,11 +1444,7 @@ export default async function handler(req, res) {
         sha: stateSha
       })
     });
-    if (!response.ok) {
-      const error = new Error("Cannot save bot state: HTTP " + response.status);
-      error.status = response.status;
-      throw error;
-    }
+    if (!response.ok) throw new BotStateError("save", response.status);
   }
 
   // ---------- /AstroAI Music ----------
@@ -1752,9 +1767,12 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   }
   const incomingMessage = update.edited_message || update.message;
-  if (incomingMessage && await runModeration(incomingMessage)) {
-    return res.status(200).json({ ok: true });
-  }
+  const moderated = incomingMessage && await runModeration(incomingMessage).catch(error => {
+    if (!(error instanceof BotStateError)) throw error;
+    console.warn(error.message);
+    return false;
+  });
+  if (moderated) return res.status(200).json({ ok: true });
   if (update.edited_message) return res.status(200).json({ ok: true });
   // Старые команды не должны попадать в общий ответ со справкой.
   if (/^\s*\/novaai(?=\s|@|$)/i.test(update.message?.text ?? update.message?.caption ?? "")) {
@@ -1765,7 +1783,16 @@ export default async function handler(req, res) {
   }
   if (update.message && update.message.text) {
     // Админ-команды (только для админов группы)
-    const adminCmd = await handleAdminCommand(update.message);
+    const adminCmd = await handleAdminCommand(update.message).catch(async error => {
+      if (!(error instanceof BotStateError)) throw error;
+      console.warn(error.message);
+      await tgSend({
+        text: "Настройки модерации временно недоступны.",
+        message_thread_id: update.message.is_topic_message ? update.message.message_thread_id : undefined,
+        reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true }
+      });
+      return true;
+    });
     if (adminCmd) {
       res.status(200).json({ ok: true });
       return;
