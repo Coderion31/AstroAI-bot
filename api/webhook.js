@@ -765,17 +765,33 @@ export default async function handler(req, res) {
   function astroWelcomeText() {
     return (
       "👋 <b>Привет! Я бот AstroAI.</b>\n\n" +
-      "Готовые примеры команд. Нажми на команду, чтобы скопировать её целиком.\n\n" +
-      "<code>/start</code> — приветствие и список команд\n" +
-      "<code>/AstroAI Music DJ PESO — MONTAGEM RELAXANTE</code> — найти трек в Telegram\n" +
-      "<code>/AstroAI Calculator (8-3)*4^2</code> — решить пример с объяснением\n" +
-      "<code>/AstroAI Pictures кот в шляпе</code> — создать картинку\n" +
-      "<code>/AstroAI Video закат на море</code> — создать видео\n" +
-      "<code>/AstroAI Edit добавь луну</code> — отредактировать приложенное фото\n" +
-      "<code>/AstroAI Почему небо голубое?</code> — найти ответ в Википедии\n" +
-      "<code>/AstroAI admin</code> — открыть настройки модерации группы\n" +
-      "<code>/forward_info</code> — узнать ID чата для пересылки\n\n" +
-      "📨 Напиши что-нибудь в личку, чтобы переслать сообщение в настроенный чат."
+      "Нажми на команду в рамке — она скопируется целиком.\n\n" +
+      "🧮 <b>Калькулятор</b>\n" +
+      "<code>/AstroAI Calculator (8-3)*4^2</code>\n" +
+      "Решит пример и объяснит решение по шагам.\n\n" +
+      "🎨 <b>Картинка</b>\n" +
+      "<code>/AstroAI Pictures кот в шляпе</code>\n" +
+      "Создаст изображение по описанию.\n\n" +
+      "🎬 <b>Видео</b>\n" +
+      "<code>/AstroAI Video закат на море</code>\n" +
+      "Создаст короткое видео.\n\n" +
+      "✏️ <b>Редактирование фото</b>\n" +
+      "<code>/AstroAI Edit добавь луну</code>\n" +
+      "Изменит приложенное фото.\n\n" +
+      "🎵 <b>Музыка</b>\n" +
+      "<code>/AstroAI Music DJ PESO — MONTAGEM RELAXANTE</code>\n" +
+      "Найдёт трек в Telegram.\n\n" +
+      "📚 <b>Википедия</b>\n" +
+      "<code>/AstroAI Почему небо голубое?</code>\n" +
+      "Найдёт короткий ответ.\n\n" +
+      "🛡️ <b>Группа и админы</b>\n" +
+      "<code>/AstroAI admin</code>\n" +
+      "Откроет настройки модерации группы.\n\n" +
+      "<code>/forward_info</code>\n" +
+      "Покажет ID чата для пересылки.\n\n" +
+      "💬 <b>Пересылка из лички</b>\n" +
+      "Напиши сообщение в личку — я перешлю его в настроенный чат.\n\n" +
+      "<code>/start</code> — показать это сообщение ещё раз"
     );
   }
 
