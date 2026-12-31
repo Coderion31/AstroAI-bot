@@ -73,7 +73,10 @@ test('unversioned writes and wrong user key fail closed',async()=>{
 
 test('real webhook: admin lists migrated state, persists changes and rejects non-admin', async()=>{
   const {default:handler}=await import('../api/webhook.js');
-  const settings={...env,TELEGRAM_TOKEN:'987654:synthetic',BOT_WEBHOOK_SECRET:'mod-test-secret',GINT_ACTIVATION:''};
+  const settings={...env,TELEGRAM_TOKEN:'987654:synthetic',BOT_WEBHOOK_SECRET:'mod-test-secret',GINT_ACTIVATION:'',
+    VERCEL_ENV:'production',VERCEL_URL:'astroai-example.vercel.app',VERCEL_GIT_COMMIT_REF:'feature/show-build',
+    VERCEL_GIT_COMMIT_SHA:'abc123def456',VERCEL_GIT_COMMIT_AUTHOR_NAME:'Synthetic Author',
+    VERCEL_GIT_COMMIT_MESSAGE:'Add build info <safe>',VERCEL_REGION:'iad1',VERCEL_DEPLOYMENT_ID:'dpl_synthetic'};
   const old=Object.fromEntries(Object.keys(settings).map(k=>[k,process.env[k]]));
   Object.assign(process.env,settings);
   const oldFetch=globalThis.fetch, sent=[];
@@ -103,13 +106,21 @@ test('real webhook: admin lists migrated state, persists changes and rejects non
     assert.equal(status,200);
   }
   try{
+    await run('/AstroAI help');assert.match(sent.at(-1).text,/\/AstroAI show_build/);
+    await run('/AstroAI show_build');
+    assert.match(sent.at(-1).text,/Текущая сборка Vercel/);
+    assert.match(sent.at(-1).text,/astroai-example\.vercel\.app/);
+    assert.match(sent.at(-1).text,/abc123def456/);
+    assert.match(sent.at(-1).text,/Add build info &lt;safe&gt;/);
+    assert.doesNotMatch(sent.at(-1).text,/Add build info <safe>/);
     await run('/AstroAI admin');assert.match(sent.at(-1).text,/Админ-модерация/);
     await run('/AstroAI admin list');assert.match(sent.at(-1).text,/Модерация выключена/);
     await run('/AstroAI admin on');assert.match(sent.at(-1).text,/Модерация включена/);
     assert.equal(JSON.parse(body).mod['-1001234567890'].enabled,true);
     await run('/AstroAI admin ads off');assert.equal(JSON.parse(body).mod['-1001234567890'].adsEnabled,false);
     assert.equal(JSON.parse(body).mod['-1001234567890'].users['12345678'].warn,1);
-    admin=false;await run('/AstroAI admin off');assert.match(sent.at(-1).text,/только для админов/);
+    admin=false;await run('/AstroAI show_build');assert.match(sent.at(-1).text,/только для админов/);
+    await run('/AstroAI admin off');assert.match(sent.at(-1).text,/только для админов/);
     assert.equal(writes,2);
   }finally{
     globalThis.fetch=oldFetch;
