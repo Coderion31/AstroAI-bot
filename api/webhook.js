@@ -357,8 +357,22 @@ export default async function handler(req, res) {
     if (diagKey) {
       const derivedShort = createHash("sha256").update(TELEGRAM_TOKEN).digest("hex").slice(0, 16);
       if (diagKey !== derivedShort) { res.status(403).json({ ok: false }); return; }
-      const out = { ok: true };
+      const out = { ok: true, mode: sp.get("mode") || "" };
       const t0 = Date.now();
+      if (out.mode === "music") {
+        const captured = [];
+        const testChatId = Number(sp.get("chat") || 8943726449);
+        try {
+          await ligaudioModule.handleQuery(
+            { chat: { id: testChatId, type: "private" }, from: { id: testChatId, is_bot: false }, text: sp.get("q") || "Виктор Цой — Группа крови" },
+            { token: TELEGRAM_TOKEN, send: async (extra) => { captured.push(String((extra && extra.text) || "").slice(0, 200)); return { ok: true }; } }
+          );
+        } catch (e) { out.err = String(e && e.stack || e); }
+        out.captured = captured;
+        out.ms = Date.now() - t0;
+        res.status(200).json(out);
+        return;
+      }
       try {
         const scRaw = await import("../lib/soundcloud.cjs");
         const scMod = scRaw.default || scRaw;
@@ -1328,13 +1342,10 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   }
 
-  // Обычный текст в личке — поиск песни на web.ligaudio.ru и отправка mp3.
-  // Отвечаем Telegram сразу, а поиск/скачивание/отправка идут в waitUntil.
+  // Обычный текст в личке — поиск песни и отправка аудио (дожидаемся, чтобы файл точно ушёл).
   if (update.message && update.message.text && update.message.chat?.type === "private") {
-    waitUntil(
-      ligaudioModule.handleQuery(update.message, { token: TELEGRAM_TOKEN, send: tgSend })
-        .catch(() => console.warn("Ligaudio delivery unavailable"))
-    );
+    await ligaudioModule.handleQuery(update.message, { token: TELEGRAM_TOKEN, send: tgSend })
+      .catch(() => console.warn("Ligaudio delivery unavailable"));
     return res.status(200).json({ ok: true });
   }
 
