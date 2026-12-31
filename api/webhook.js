@@ -382,9 +382,14 @@ export default async function handler(req, res) {
       }
       try {
         const t0 = Date.now();
-        const items = await ligaudioModule.searchSite("Виктор Цой — Группа крови").catch(e => { out.searchErr = String(e && e.message || e); return []; });
+        const best = await ligaudioModule.findBest("Виктор Цой — Группа крови").catch(e => { out.searchErr = String(e && e.message || e); return null; });
         out.searchMs = Date.now() - t0;
-        out.itemsCount = Array.isArray(items) ? items.length : 0;
+        out.best = best ? { title: best.title, artist: best.artist, duration: best.duration, score: best.score, host: (() => { try { return new URL(best.url).host; } catch { return best.url; } })() } : null;
+        if (best && best.url) {
+          const td = Date.now();
+          const buf = await ligaudioModule.downloadAudio(best.url).catch(e => { out.downloadErr = String(e && e.message || e); return null; });
+          if (buf) out.download = { len: buf.length, ms: Date.now() - td };
+        }
       } catch (e) { out.error = String(e && e.message || e); }
       res.status(200).json(out);
       return;
