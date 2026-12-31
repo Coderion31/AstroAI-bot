@@ -374,10 +374,12 @@ export default async function handler(req, res) {
               u: u.slice(0, 200), status: r.status, ctype, len: buf.length,
               title: ((t.match(/<title>([^<]*)<\/title>/i) || [])[1] || "").slice(0, 100),
               items: (t.match(/class="(?:item|down)"/g) || []).length,
+              downs: (t.match(/class="down"/g) || []).length,
+              itemDivs: (t.match(/<div class="item"/g) || []).length,
               mp3: (t.match(/\.mp3/g) || []).length,
               parsed: ligaudioModule.parseResults(t).length,
-              snippet: (() => { const i = t.indexOf('class="item"'); return i >= 0 ? t.slice(i, i + 700).replace(/\s+/g, " ") : t.slice(0, 400).replace(/\s+/g, " "); })(),
-              text: t.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 240)
+              firstBlock: (() => { const i = t.indexOf('<div class="item"'); return i >= 0 ? t.slice(i, i + 1700).replace(/\s+/g, " ") : t.slice(t.indexOf('class="item"'), t.indexOf('class="item"') + 900).replace(/\s+/g, " "); })(),
+              text: t.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 160)
             };
           } catch (e) { return { u: u.slice(0, 200), err: String(e && e.message || e) }; }
         }));
