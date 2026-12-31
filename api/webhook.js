@@ -531,6 +531,7 @@ export default async function handler(req, res) {
       "🛡️ <b>Группа и админы</b>\n" +
       "<code>/AstroAI admin</code>\n" +
       "Откроет настройки модерации группы.\n\n" +
+      "<code>/AstroAI show_build</code> — сведения о сборке Vercel (только админам группы)\n\n" +
       "<code>/forward_info</code>\n" +
       "Покажет ID чата.\n\n" +
       "<code>/start</code> — показать это сообщение ещё раз"
@@ -761,18 +762,39 @@ export default async function handler(req, res) {
   async function handleAdminCommand(message) {
     const msgText = message && message.text ? String(message.text) : "";
     const m = msgText.match(/^\/astroai\s+admin(?:\s+([\s\S]+))?$/i);
-    if (!m) return null;
-    const rest = (m[1] || "").trim();
+    const showBuild = /^\/astroai\s+show_build\s*$/i.test(msgText);
+    if (!m && !showBuild) return null;
+    const rest = m ? (m[1] || "").trim() : "";
     const chat = message.chat || {};
     const from = message.from || {};
     // Только группы и админы
     if (chat.type === "private") {
-      await tgSend({ text: "Команда /AstroAI admin работает только в группах, где я админ." }).catch(function () { return null; });
+      await tgSend({ text: "Эта команда работает только в группах и доступна их администраторам." }).catch(function () { return null; });
       return { ok: true };
     }
     const chatId = String(chat.id);
     if (!(await isChatAdmin(chatId, from.id))) {
       await tgSend({ text: "⛔ Эта команда только для админов группы." }).catch(function () { return null; });
+      return { ok: true };
+    }
+
+    if (showBuild) {
+      const buildValue = (name, maxLength = 200) => {
+        const value = String(process.env[name] || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, maxLength);
+        return escapeHtml(value || "не указано");
+      };
+      await tgSend({
+        text: "🏗️ <b>Текущая сборка Vercel</b>\n" +
+          "Окружение: <code>" + buildValue("VERCEL_ENV") + "</code>\n" +
+          "Deployment URL: <code>" + buildValue("VERCEL_URL") + "</code>\n" +
+          "Production URL: <code>" + buildValue("VERCEL_PROJECT_PRODUCTION_URL") + "</code>\n" +
+          "Ветка: <code>" + buildValue("VERCEL_GIT_COMMIT_REF") + "</code>\n" +
+          "Коммит: <code>" + buildValue("VERCEL_GIT_COMMIT_SHA") + "</code>\n" +
+          "Автор: <code>" + buildValue("VERCEL_GIT_COMMIT_AUTHOR_NAME") + "</code>\n" +
+          "Сообщение: <code>" + buildValue("VERCEL_GIT_COMMIT_MESSAGE", 300) + "</code>\n" +
+          "Регион: <code>" + buildValue("VERCEL_REGION") + "</code>\n" +
+          "Deployment ID: <code>" + buildValue("VERCEL_DEPLOYMENT_ID") + "</code>"
+      }).catch(function () { return null; });
       return { ok: true };
     }
 
