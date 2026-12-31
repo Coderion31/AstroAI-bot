@@ -2,7 +2,8 @@ import { getCache, waitUntil } from "@vercel/functions";
 import freeMedia from "../lib/free-media.cjs";
 import musicModule from "../lib/music.cjs";
 import gintModule from "../lib/gint.cjs";
-import { createModerationStore, BotStateError } from "../lib/mod-state.mjs";
+import modState from "../lib/mod-state.cjs";
+const { createModerationStore, BotStateError } = modState;
 
 // ============================================================
 // /AstroAI Calculator: безопасный калькулятор с пошаговым решением

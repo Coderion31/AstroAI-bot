@@ -7,8 +7,8 @@ const digest = createHash('sha1').update('blob ' + bytes.length + '\0').update(b
 const env = { VERCEL_ENV:'production', BLOB_READ_WRITE_TOKEN:'vercel_blob_rw_synthetic_token',
   MOD_STATE_BLOB_STORE_ID:'store_synthetic', MOD_STATE_LEGACY_SNAPSHOT:'a'.repeat(40)+':'+digest };
 async function fixture(overrides={}) {
-  const {createModerationStore,BotStateError}=await import('../lib/mod-state.mjs');
-  const {BlobPreconditionFailedError}=await import('@vercel/blob');
+  const {createModerationStore,BotStateError}=require('../lib/mod-state.cjs');
+  const {BlobPreconditionFailedError}=require('@vercel/blob');
   let body=null, rev=0, reads=0, writes=0, legacy=0, logs=[];
   const f={
     env,
@@ -116,3 +116,5 @@ test('real webhook: admin lists migrated state, persists changes and rejects non
     for(const [k,v] of Object.entries(old))if(v===undefined)delete process.env[k];else process.env[k]=v;
   }
 });
+
+test('production loader can require moderation module and Blob SDK synchronously',()=>{const m=require('../lib/mod-state.cjs');assert.equal(typeof m.createModerationStore,'function');assert.equal(typeof m.BotStateError,'function');});
