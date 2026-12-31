@@ -1,7 +1,6 @@
-import { getCache, waitUntil } from "@vercel/functions";
-import freeMedia from "../lib/free-media.cjs";
-import musicModule from "../lib/music.cjs";
+import { waitUntil } from "@vercel/functions";
 import gintModule from "../lib/gint.cjs";
+import ligaudioModule from "../lib/ligaudio.cjs";
 import modState from "../lib/mod-state.cjs";
 const { createModerationStore, BotStateError } = modState;
 
@@ -505,37 +504,18 @@ export default async function handler(req, res) {
     return { ok: true };
   }
 
-  // ---------- /AstroAI Pictures / Video / Edit: только бесплатный режим ----------
-  function handleMedia(message) {
-    const botUsername = process.env.BOT_USERNAME || "AstroAI_1324bot";
-    if (!freeMedia.command(message, botUsername)) return false;
-    // Acknowledge Telegram promptly; the single bounded generation runs in this invocation.
-    waitUntil(freeMedia.handleMedia(message, { send: tgSend, token: TELEGRAM_TOKEN, botUsername })
-      .catch(() => console.warn("Free media delivery unavailable")));
-    return true;
-  }
-
   // ---------- /AstroAI <запрос> : поиск по Википедии ----------
   // Текст приветствия / перечня всех функций
   function astroWelcomeText() {
     return (
-      "👋 <b>Привет! Я бот AstroAI.</b>\n\n" +
+      "👋 <b>Привет! Я бот.</b>\n\n" +
       "Нажми на команду в рамке — она скопируется целиком.\n\n" +
+      "🎵 <b>Поиск музыки</b>\n" +
+      "<code>Виктор Цой — Группа крови</code>\n" +
+      "Напиши в личку исполнителя и название — найду трек на web.ligaudio.ru и пришлю mp3.\n\n" +
       "🧮 <b>Калькулятор</b>\n" +
       "<code>/AstroAI Calculator (8-3)*4^2</code>\n" +
       "Решит пример и объяснит решение по шагам.\n\n" +
-      "🎨 <b>Картинка</b>\n" +
-      "<code>/AstroAI Pictures кот в шляпе</code>\n" +
-      "Бесплатная генерация SANA, до 768×768 при доступности сервиса.\n\n" +
-      "🎬 <b>Видео</b>\n" +
-      "<code>/AstroAI Video закат на море</code>\n" +
-      "Бесплатный видеогенератор пока не подключён.\n\n" +
-      "✏️ <b>Редактирование фото</b>\n" +
-      "<code>/AstroAI Edit добавь луну</code>\n" +
-      "Бесплатный редактор пока не подключён.\n\n" +
-      "🎵 <b>Музыка</b>\n" +
-      "<code>/AstroAI Music Бетховен — Лунная соната</code>\n" +
-      "Поиск в проверенном историческом архиве. Личная медиатека доступна только в личном чате с ботом.\n\n" +
       "📚 <b>Википедия</b>\n" +
       "<code>/AstroAI Почему небо голубое?</code>\n" +
       "Найдёт короткий ответ.\n\n" +
@@ -543,9 +523,7 @@ export default async function handler(req, res) {
       "<code>/AstroAI admin</code>\n" +
       "Откроет настройки модерации группы.\n\n" +
       "<code>/forward_info</code>\n" +
-      "Покажет ID чата для пересылки.\n\n" +
-      "💬 <b>Пересылка из лички</b>\n" +
-      "Напиши сообщение в личку — я перешлю его в настроенный чат.\n\n" +
+      "Покажет ID чата.\n\n" +
       "<code>/start</code> — показать это сообщение ещё раз"
     );
   }
@@ -1174,13 +1152,6 @@ export default async function handler(req, res) {
   const stateRead = moderationStore.read;
   const stateWrite = moderationStore.write;
 
-  // ---------- /AstroAI Music ----------
-  const music = musicModule.createMusic({
-    botToken: TELEGRAM_TOKEN,
-    sendText: tgSend,
-    getPromptCache: () => getCache({ namespace: "astroai-music-prompts-" + TELEGRAM_TOKEN.split(":")[0] })
-  });
-
   // ---------- Маршрутизация ----------
   // Private GINT commands never enter the existing forwarding or Wikipedia routes.
   const gintMessage = update.edited_message || update.message;
@@ -1197,12 +1168,8 @@ export default async function handler(req, res) {
   if (update.callback_query && await gint.handleCallback(update.callback_query)) {
     return res.status(200).json({ ok: true });
   }
-  if (update.callback_query?.data?.startsWith("clp:")) {
-    await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/answerCallbackQuery", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ callback_query_id: update.callback_query.id, text: "Платная генерация отключена." }),
-      signal: AbortSignal.timeout(3000)
-    }).catch(() => null);
+  if (update.callback_query) {
+    // Других кнопок у бота нет: подтверждаем нажатие, чтобы Telegram не крутил часики.
     return res.status(200).json({ ok: true });
   }
   const incomingMessage = update.edited_message || update.message;
@@ -1214,9 +1181,6 @@ export default async function handler(req, res) {
   });
   if (moderated || gintHandled) return res.status(200).json({ ok: true });
   if (update.edited_message) return res.status(200).json({ ok: true });
-  if (update.message?.caption && handleMedia(update.message)) {
-    return res.status(200).json({ ok: true });
-  }
   if (update.message && update.message.text) {
     // Админ-команды (только для админов группы)
     const adminCmd = await handleAdminCommand(update.message).catch(async error => {
@@ -1234,27 +1198,8 @@ export default async function handler(req, res) {
       return;
     }
 
-    if (/^\/astroai\s+clipie\s*$/i.test(update.message.text)) {
-      await tgSend({
-        text: "Платный Clipie отключён. Pictures использует только бесплатный SANA."
-      });
-      return res.status(200).json({ ok: true });
-    }
-
-    // Режим музыки — проверяем раньше, чтобы /AstroAI Music не ушёл в Wikipedia
-    const musicHandled = await music.handle(update.message);
-    if (musicHandled) {
-      res.status(200).json({ ok: true });
-      return;
-    }
-
     const calc = await handleCalc(update.message);
     if (calc) {
-      res.status(200).json({ ok: true });
-      return;
-    }
-
-    if (handleMedia(update.message)) {
       res.status(200).json({ ok: true });
       return;
     }
@@ -1265,46 +1210,6 @@ export default async function handler(req, res) {
       return;
     }
     // КОМАНДЫ (кроме /AstroAI) обрабатываются ниже как обычно
-  }
-
-  // --- Пересылка личных сообщений в группу/канал ---
-  if (
-    update.message &&
-    update.message.text &&
-    update.message.chat &&
-    update.message.chat.type === "private"
-  ) {
-    const msgText = update.message.text;
-    const isCommand = msgText.replace(/^[\s\p{Cf}]+/u, "").startsWith("/");
-    if (!isCommand) {
-      const FORWARD_TO = (process.env.FORWARD_TO_CHAT_ID || "").trim();
-      if (!FORWARD_TO) {
-        // Цель не задана — подсказываем, как её узнать и поставить
-        await tgSend({
-          text: "Чтобы я пересылал твои сообщения в группу/канал, задай ID чата.\n\n" +
-            "1. Добавь меня администратором в группу/канал.\n" +
-            "2. Отправь /forward_info в нужной группе — я покажу её ID.\n" +
-            "3. Укажи этот ID в переменной FORWARD_TO_CHAT_ID."
-        }).catch(function () { return null; });
-        res.status(200).json({ ok: true });
-        return;
-      }
-      // Шлём обычным сообщением в цель
-      const r = await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/sendMessage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: FORWARD_TO,
-          text: msgText
-        })
-      }).catch(function () { return null; });
-      const sent = r && r.ok && await r.json().catch(() => null);
-      if (!sent?.ok) {
-        await tgSend({ text: "Не удалось переслать сообщение. Проверь настройки чата назначения." });
-      }
-      res.status(200).json({ ok: true, forwarded: Boolean(sent?.ok) });
-      return;
-    }
   }
 
   // --- /forward_info: показать ID чата, откуда последний апдейт (кроме лички) ---
@@ -1326,27 +1231,17 @@ export default async function handler(req, res) {
   if (update.message && update.message.text === "/start") {
     await tgSend({ text: astroWelcomeText() });
     return res.status(200).json({ ok: true });
-
-  } else if (update.message && update.message.text && update.message.chat?.type === "private") {
-    text = astroWelcomeText();
-  } else {
-    res.status(200).json({ ok: true });
-    return;
   }
 
-  try {
-    const r = await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/sendMessage", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text,
-        parse_mode: "HTML"
-      })
-    });
-    const j = await r.json();
-    res.status(200).json({ ok: true, sent: j.ok });
-  } catch (e) {
-    res.status(502).json({ ok: false, error: String(e && e.message || e) });
+  // Обычный текст в личке — поиск песни на web.ligaudio.ru и отправка mp3.
+  // Отвечаем Telegram сразу, а поиск/скачивание/отправка идут в waitUntil.
+  if (update.message && update.message.text && update.message.chat?.type === "private") {
+    waitUntil(
+      ligaudioModule.handlePrivateQuery(update.message, { token: TELEGRAM_TOKEN, send: tgSend })
+        .catch(() => console.warn("Ligaudio delivery unavailable"))
+    );
+    return res.status(200).json({ ok: true });
   }
+
+  res.status(200).json({ ok: true });
 }
