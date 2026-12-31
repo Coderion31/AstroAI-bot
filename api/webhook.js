@@ -6,8 +6,9 @@ import picturesModule from "../lib/pictures.cjs";
 import modState from "../lib/mod-state.cjs";
 const { createModerationStore, BotStateError } = modState;
 
-// Генерация картинки (Google Flow / SANA) идёт в waitUntil — даём функции до 60 с.
-export const config = { maxDuration: 60 };
+// Генерация картинки (Google Flow в headless-браузере / SANA) идёт в waitUntil —
+// даём функции до 300 с (максимум Fluid Compute на Hobby).
+export const config = { maxDuration: 300 };
 
 // ============================================================
 // /AstroAI Calculator: безопасный калькулятор с пошаговым решением
@@ -528,7 +529,7 @@ export default async function handler(req, res) {
       "Или просто напиши в личку исполнителя и название, например: <code>Виктор Цой — Группа крови</code>\n\n" +
       "🎨 <b>Картинка</b>\n" +
       "<code>/AstroAI Pictures кот в шляпе</code>\n" +
-      "Генерирует через Google Flow (Nano Banana); запасной вариант — бесплатный SANA.\n\n" +
+      "Генерирует через Google Flow; запасной вариант — бесплатный SANA.\n\n" +
       "🧮 <b>Калькулятор</b>\n" +
       "<code>/AstroAI Calculator (8-3)*4^2</code>\n" +
       "Решит пример и объяснит решение по шагам.\n\n" +
@@ -736,18 +737,7 @@ export default async function handler(req, res) {
       body: JSON.stringify({
         chat_id: chatId,
         user_id: userId,
-        permissions: {
-          can_send_messages: true,
-          can_send_audios: true,
-          can_send_documents: true,
-          can_send_photos: true,
-          can_send_videos: true,
-          can_send_video_notes: true,
-          can_send_voice_notes: true,
-          can_send_polls: true,
-          can_send_other_messages: true,
-          can_add_web_page_previews: true
-        }
+        permissions: { can_send_messages: true, can_send_media_messages: true, can_send_other_messages: true, can_add_web_page_previews: true }
       })
     }).catch(function () { return null; });
   }
@@ -1262,10 +1252,13 @@ export default async function handler(req, res) {
       return;
     }
 
-    // /AstroAI Pictures — Google Flow (Nano Banana) через API useapi.net, запасной SANA.
-    // Ответ Telegram сразу, генерация — в waitUntil.
+    // /AstroAI Pictures — Google Flow (браузер с куками FLOW_COOKIES или API USEAPI_TOKEN),
+    // запасной SANA. Ответ Telegram сразу, генерация — в waitUntil.
     if (picturesModule.command(update.message, process.env.BOT_USERNAME || "AstroAI_1324bot")) {
-      const flow = process.env.USEAPI_TOKEN ? {
+      const flow = process.env.FLOW_COOKIES ? {
+        cookies: process.env.FLOW_COOKIES,
+        timeoutMs: 240000
+      } : process.env.USEAPI_TOKEN ? {
         apiToken: process.env.USEAPI_TOKEN,
         model: process.env.FLOW_MODEL || "nano-banana-2-lite",
         aspectRatio: process.env.FLOW_ASPECT || "1:1",

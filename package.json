@@ -11,7 +11,9 @@
     "start": "vercel dev"
   },
   "dependencies": {
+    "@sparticuz/chromium": "158.0.1",
     "@vercel/blob": "3.0.1",
-    "@vercel/functions": "4.0.5"
+    "@vercel/functions": "4.0.5",
+    "playwright-core": "1.66.1"
   }
 }
