@@ -351,6 +351,40 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "GET") {
+    // Временная диагностика ligaudio (по производному секрету sha256(TELEGRAM_TOKEN)[0..16]).
+    let diagKey = "";
+    try { diagKey = new URL(req.url || "/", "https://x").searchParams.get("diag") || ""; } catch {}
+    if (diagKey) {
+      const derivedShort = createHash("sha256").update(TELEGRAM_TOKEN).digest("hex").slice(0, 16);
+      if (diagKey !== derivedShort) { res.status(403).json({ ok: false }); return; }
+      const out = { ok: true, query: "Виктор Цой — Группа крови" };
+      try {
+        const t0 = Date.now();
+        const site = await fetch("https://web.ligaudio.ru/", {
+          headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8" },
+          signal: AbortSignal.timeout(15000)
+        }).then(async r => ({ status: r.status, len: (await r.text()).length })).catch(e => ({ err: String(e && e.message || e) }));
+        out.site = site;
+        const items = await ligaudioModule.searchSite(out.query).catch(e => { out.searchErr = String(e && e.message || e); return []; });
+        out.searchMs = Date.now() - t0;
+        out.itemsCount = Array.isArray(items) ? items.length : 0;
+        out.first = Array.isArray(items) ? (items[0] || null) : null;
+        const best = await ligaudioModule.findBest(out.query).catch(e => { out.bestErr = String(e && e.message || e); return null; });
+        out.best = best;
+        if (best && best.url) {
+          try {
+            const dl = await fetch(best.url, {
+              headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", Referer: "https://web.ligaudio.ru/", Range: "bytes=0-1023" },
+              signal: AbortSignal.timeout(20000)
+            });
+            const buf = Buffer.from(await dl.arrayBuffer());
+            out.download = { status: dl.status, ctype: dl.headers.get("content-type"), len: buf.length };
+          } catch (e) { out.download = { err: String(e && e.message || e) }; }
+        }
+      } catch (e) { out.error = String(e && e.message || e); }
+      res.status(200).json(out);
+      return;
+    }
     res.status(200).send("AstroAI Bot webhook is running.");
     return;
   }
