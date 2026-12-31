@@ -360,46 +360,17 @@ export default async function handler(req, res) {
       const out = { ok: true, query: "Виктор Цой — Группа крови" };
       try {
         const t0 = Date.now();
-        const site = await fetch("https://web.ligaudio.ru/", {
-          headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8" },
-          signal: AbortSignal.timeout(15000)
-        }).then(async r => { const t = await r.text(); return { status: r.status, len: t.length, server: r.headers.get("server"), setCookie: (typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie().length : 0), head: t.slice(0, 900).replace(/\s+/g, " "), text: t.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 1200), scripts: (t.match(/<script[^>]*>[\s\S]*?<\/script>/gi) || []).slice(0, 5).map(s => s.slice(0, 2500)) }; }).catch(e => ({ err: String(e && e.message || e) }));
-        out.site = site;
         const items = await ligaudioModule.searchSite(out.query).catch(e => { out.searchErr = String(e && e.message || e); return []; });
         out.searchMs = Date.now() - t0;
         out.itemsCount = Array.isArray(items) ? items.length : 0;
         out.first = Array.isArray(items) ? (items[0] || null) : null;
         const best = await ligaudioModule.findBest(out.query).catch(e => { out.bestErr = String(e && e.message || e); return null; });
-        out.best = best;
+        out.best = best ? { title: best.title, artist: best.artist, duration: best.duration, score: best.score, urlHost: (() => { try { return new URL(best.url).host; } catch { return best.url; } })() } : null;
         if (best && best.url) {
-          try {
-            const dl = await fetch(best.url, {
-              headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", Referer: "https://web.ligaudio.ru/", Range: "bytes=0-1023" },
-              signal: AbortSignal.timeout(20000)
-            });
-            const buf = Buffer.from(await dl.arrayBuffer());
-            out.download = { status: dl.status, ctype: dl.headers.get("content-type"), len: buf.length };
-          } catch (e) { out.download = { err: String(e && e.message || e) }; }
+          const td = Date.now();
+          const buf = await ligaudioModule.downloadAudio(best.url).catch(e => { out.downloadErr = String(e && e.message || e); return null; });
+          if (buf) out.download = { len: buf.length, ms: Date.now() - td, head: buf.subarray(0, 3).toString("hex") };
         }
-        // Проверка запасного пути через headless Chromium
-        try {
-          const bmodRaw = await import("../lib/ligaudio-browser.cjs");
-          const bmod = bmodRaw.createBrowserClient ? bmodRaw : bmodRaw.default;
-          const tBrowser = Date.now();
-          const client = await bmod.createBrowserClient({ parseResults: ligaudioModule.parseResults });
-          try {
-            out.browserLaunchMs = Date.now() - tBrowser;
-            const tSearch = Date.now();
-            const bItems = await client.searchSite(out.query);
-            out.browser = { ms: Date.now() - tSearch, itemsCount: bItems.length, first: bItems[0] || null };
-            if (bItems[0] && bItems[0].url) {
-              try {
-                const buf = await client.download(bItems[0].url);
-                out.browserDownload = { len: buf.length, head: buf.subarray(0, 3).toString("hex") };
-              } catch (e2) { out.browserDownload = { err: String(e2 && e2.message || e2) }; }
-            }
-          } finally { await client.close(); }
-        } catch (e) { out.browserErr = String(e && e.message || e); }
       } catch (e) { out.error = String(e && e.message || e); }
       res.status(200).json(out);
       return;
