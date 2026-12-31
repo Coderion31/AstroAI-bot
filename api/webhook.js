@@ -359,6 +359,19 @@ export default async function handler(req, res) {
       if (diagKey !== derivedShort) { res.status(403).json({ ok: false }); return; }
       const out = { ok: true, query: "Виктор Цой — Группа крови" };
       try {
+        const enc = out.query.toLowerCase().replace(/\s+/g, " ").split(" ").map(encodeURIComponent).join("+");
+        const probe = {};
+        try {
+          const r = await fetch("https://web.ligaudio.ru/mp3/" + enc, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8" }, signal: AbortSignal.timeout(15000) });
+          const t = await r.text();
+          probe.direct = { status: r.status, len: t.length, title: (t.match(/<title>([^<]*)<\/title>/i) || [])[1], items: (t.match(/class="down"/g) || []).length };
+        } catch (e) { probe.direct = { err: String(e && e.message || e) }; }
+        try {
+          const r = await fetch("https://web-ligaudio-ru.translate.goog/mp3/" + enc + "?_x_tr_sl=auto&_x_tr_tl=ru&_x_tr_hl=ru", { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", Accept: "text/html", "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8" }, signal: AbortSignal.timeout(20000) });
+          const t = await r.text();
+          probe.proxy = { status: r.status, len: t.length, title: (t.match(/<title>([^<]*)<\/title>/i) || [])[1], items: (t.match(/class="down"/g) || []).length, head: t.slice(0, 300).replace(/\s+/g, " ") };
+        } catch (e) { probe.proxy = { err: String(e && e.message || e) }; }
+        out.probe = probe;
         const t0 = Date.now();
         const items = await ligaudioModule.searchSite(out.query).catch(e => { out.searchErr = String(e && e.message || e); return []; });
         out.searchMs = Date.now() - t0;
