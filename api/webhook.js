@@ -351,25 +351,6 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "GET") {
-    try {
-      const qs = new URL(req.url || "/", "https://local").searchParams;
-      if (qs.get("diag") === "df4c61f0ff03fb7f" && qs.get("find")) {
-        const q = (qs.get("q") || "виктор цой группа крови").slice(0, 120);
-        const sitesMod = (await import("../lib/music-sites.cjs")).default;
-        const scMod = (await import("../lib/soundcloud.cjs")).default;
-        const trace = [];
-        const t0 = Date.now();
-        let found = await sitesMod.findSiteTrack(q, { words: ligaudioModule.words, scoreResult: ligaudioModule.scoreResult, stopWords: ligaudioModule.STOP_WORDS, trace });
-        let source = found ? found.source : null;
-        if (!found) {
-          const sc = await scMod.findSoundCloudTrack(q, { words: ligaudioModule.words, scoreResult: ligaudioModule.scoreResult, stopWords: ligaudioModule.STOP_WORDS, trace });
-          if (sc) { found = sc; source = "soundcloud"; }
-        }
-        return res.status(200).json({ ok: true, q, ms: Date.now() - t0, source, found: found ? { meta: found.meta, bytes: found.buffer.length, head: found.buffer.subarray(0, 4).toString("hex"), mime: found.mime, ext: found.ext } : null, trace });
-      }
-    } catch (e) {
-      return res.status(500).json({ ok: false, error: String(e && e.message || e) });
-    }
     res.status(200).send("AstroAI Bot webhook is running.");
     return;
   }
