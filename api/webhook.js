@@ -351,33 +351,6 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "GET") {
-    try {
-      const qs = new URL(req.url || "/", "https://local").searchParams;
-      if (qs.get("diag") === "df4c61f0ff03fb7f" && qs.get("probe")) {
-        const target = qs.get("probe");
-        const headers = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8" };
-        const r = await fetch(target, { headers, redirect: "follow", signal: AbortSignal.timeout(25000) });
-        const buf = Buffer.from(await r.arrayBuffer());
-        const text = buf.toString("utf8");
-        return res.status(200).json({ ok: true, status: r.status, ct: r.headers.get("content-type"), len: buf.length, dataId: (text.match(/data-id="/g) || []).length, sigmatico: (text.match(/sigmatico/gi) || []).length, finalHost: (() => { try { return new URL(r.url).hostname; } catch { return ""; } })(), text: text.slice(0, 300) });
-      }
-      if (qs.get("diag") === "df4c61f0ff03fb7f" && qs.get("find")) {
-        const q = (qs.get("q") || "виктор цой группа крови").slice(0, 120);
-        const sitesMod = (await import("../lib/music-sites.cjs")).default;
-        const scMod = (await import("../lib/soundcloud.cjs")).default;
-        const trace = [];
-        const t0 = Date.now();
-        let found = await sitesMod.findSiteTrack(q, { words: ligaudioModule.words, scoreResult: ligaudioModule.scoreResult, stopWords: ligaudioModule.STOP_WORDS, trace });
-        let source = found ? found.source : null;
-        if (!found) {
-          const sc = await scMod.findSoundCloudTrack(q, { words: ligaudioModule.words, scoreResult: ligaudioModule.scoreResult, stopWords: ligaudioModule.STOP_WORDS, trace });
-          if (sc) { found = sc; source = "soundcloud"; }
-        }
-        return res.status(200).json({ ok: true, q, ms: Date.now() - t0, source, found: found ? { meta: found.meta, bytes: found.buffer.length, head: found.buffer.subarray(0, 4).toString("hex"), mime: found.mime, ext: found.ext } : null, trace });
-      }
-    } catch (e) {
-      return res.status(500).json({ ok: false, error: String(e && e.message || e) });
-    }
     res.status(200).send("AstroAI Bot webhook is running.");
     return;
   }
