@@ -82,3 +82,21 @@ control characters are rejected. No API credentials, retries, or paid fallback.
 The API returned HTTP 200 on a real metadata-only query for phonk, but no
 category=music results; the five FMA links remain useful. See Openverse
 [terms](https://docs.openverse.org/terms_of_service.html).
+
+## Audius discovery
+Official REST [Audius API reference](https://docs.audius.co/api/), GET
+`https://api.audius.co/v1/tracks/search?query=...&limit=10&app_name=AstroAI`.
+No credentials, account creation, paid plan, streaming, download or audio fetching.
+A normal explicit Music request (or verified reply to the bot's Music prompt)
+first resolves the reviewed local catalog and private library. On an unqualified
+miss it searches Audius automatically. Explicit `личная:` / `архив:` misses
+remain local. `/AstroAI Music audius: < title >` forces Audius, and the genre
+`фонк` searches Audius as well as the existing sources. Explicit `поиск:` includes Audius in addition to FMA/Openverse. The API receives only title/artist query text and a
+constant app name; no chat or user identifiers, history, secrets or file IDs.
+Results are bounded, must be available, publicly streamable and not gated,
+deleted, unlisted or scheduled. Only validated canonical audius.co page links
+are returned, not stream/download URLs. Exact title/artist candidates rank above
+approximate matches, which are explicitly labeled. Free listening is not a
+license to copy or redistribute protected recordings.
+Real metadata-only probes on 2026-12-31: phonk HTTP 200 (10 results), Weaver Beats
+Ecco Phonk HTTP 200 (one exact result). No track audio requested.
