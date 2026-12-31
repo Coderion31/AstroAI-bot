@@ -371,6 +371,12 @@ export default async function handler(req, res) {
           const t = await r.text();
           probe.proxy = { status: r.status, len: t.length, title: (t.match(/<title>([^<]*)<\/title>/i) || [])[1], items: (t.match(/class="down"/g) || []).length, head: t.slice(0, 300).replace(/\s+/g, " ") };
         } catch (e) { probe.proxy = { err: String(e && e.message || e) }; }
+        try {
+          const qn = "виктор цой группа крови".split(" ").map(encodeURIComponent).join("+");
+          const r = await fetch("https://web-ligaudio-ru.translate.goog/mp3/" + qn + "?_x_tr_sl=auto&_x_tr_tl=ru&_x_tr_hl=ru", { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", Accept: "text/html", "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8" }, signal: AbortSignal.timeout(20000) });
+          const t = await r.text();
+          probe.proxyNorm = { status: r.status, len: t.length, title: (t.match(/<title>([^<]*)<\/title>/i) || [])[1], items: (t.match(/class="down"/g) || []).length, parsed: ligaudioModule.parseResults(t).length, head: t.slice(0, 200).replace(/\s+/g, " ") };
+        } catch (e) { probe.proxyNorm = { err: String(e && e.message || e) }; }
         out.probe = probe;
         const t0 = Date.now();
         const items = await ligaudioModule.searchSite(out.query).catch(e => { out.searchErr = String(e && e.message || e); return []; });
