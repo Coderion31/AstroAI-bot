@@ -351,6 +351,46 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "GET") {
+    try {
+      const qs = new URL(req.url || "/", "https://local").searchParams;
+      if (qs.get("diag") === "df4c61f0ff03fb7f") {
+        const sitesMod = (await import("../lib/music-sites.cjs")).default;
+        const q = (qs.get("q") || "виктор цой группа крови").slice(0, 120);
+        const out = {};
+        const searchTests = [
+          ["hitmos", sitesMod.searchHitmos],
+          ["mp3xa", sitesMod.searchMp3xa],
+          ["monfons", sitesMod.searchMonfons],
+          ["promodj", sitesMod.searchPromodj],
+          ["zaycev", sitesMod.searchZaycev]
+        ];
+        await Promise.all(searchTests.map(async ([name, fn]) => {
+          const t0 = Date.now();
+          try {
+            const items = await fn(q);
+            out[name] = { ok: true, count: items.length, ms: Date.now() - t0 };
+            const first = items[0];
+            if (first) {
+              out[name].first = { title: first.title, artist: first.artist, duration: first.duration, id: first.id || undefined };
+              let url = first.url;
+              if (name === "zaycev") url = await sitesMod.resolveZaycevDownloadUrl(first.id);
+              const referers = { hitmos: "https://rus.hitmos.fm/", mp3xa: "https://mp3xa.me/", monfons: "https://ru.monfons.com/", promodj: "https://promodj.me/", zaycev: "https://zaycev.net/" };
+              const r = await fetch(url, {
+                headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36", Accept: "*/*", Range: "bytes=0-4095", Referer: referers[name] },
+                signal: AbortSignal.timeout(25000)
+              });
+              const buf = Buffer.from(await r.arrayBuffer());
+              out[name].audio = { status: r.status, ct: r.headers.get("content-type"), len: buf.length, head: buf.subarray(0, 4).toString("hex"), finalHost: (() => { try { return new URL(r.url).hostname; } catch { return ""; } })() };
+            }
+          } catch (e) {
+            out[name] = { ok: false, error: String(e && e.message || e).slice(0, 240), ms: Date.now() - t0 };
+          }
+        }));
+        return res.status(200).json({ ok: true, q, out });
+      }
+    } catch (e) {
+      return res.status(500).json({ ok: false, error: String(e && e.message || e) });
+    }
     res.status(200).send("AstroAI Bot webhook is running.");
     return;
   }
