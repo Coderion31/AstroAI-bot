@@ -375,6 +375,8 @@ export default async function handler(req, res) {
               title: ((t.match(/<title>([^<]*)<\/title>/i) || [])[1] || "").slice(0, 100),
               items: (t.match(/class="(?:item|down)"/g) || []).length,
               mp3: (t.match(/\.mp3/g) || []).length,
+              parsed: ligaudioModule.parseResults(t).length,
+              snippet: (() => { const i = t.indexOf('class="item"'); return i >= 0 ? t.slice(i, i + 700).replace(/\s+/g, " ") : t.slice(0, 400).replace(/\s+/g, " "); })(),
               text: t.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 240)
             };
           } catch (e) { return { u: u.slice(0, 200), err: String(e && e.message || e) }; }
