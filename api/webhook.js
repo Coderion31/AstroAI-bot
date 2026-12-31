@@ -4,13 +4,16 @@ import gintModule from "../lib/gint.cjs";
 import ligaudioModule from "../lib/ligaudio.cjs";
 import picturesModule from "../lib/pictures.cjs";
 import astroSearchModule from "../lib/astro-search.cjs";
-import newYearModule from "../lib/newyear.cjs";
 import modState from "../lib/mod-state.cjs";
 const { createModerationStore, BotStateError } = modState;
 
 // Генерация картинки (Google Flow в headless-браузере / SANA) идёт в waitUntil —
 // даём функции до 300 с (максимум Fluid Compute на Hobby).
 export const config = { maxDuration: 300 };
+
+// Временно скрытые функции: код сохранён, но команды не показываются в справке и не реагируют.
+const SHOW_BUILD_ENABLED = false;
+const PICTURES_ENABLED = false;
 
 // ============================================================
 // /AstroAI Calculator: безопасный калькулятор с пошаговым решением
@@ -529,9 +532,6 @@ export default async function handler(req, res) {
       "<b>Поиск музыки</b>\n" +
       "<code>/AstroAI music</code> — в личке или группе: спрошу название трека и пришлю mp3\n" +
       "Или просто напиши в личку исполнителя и название, например: <code>Виктор Цой — Группа крови</code>\n\n" +
-      "<b>Картинка</b>\n" +
-      "<code>/AstroAI Pictures кот в шляпе</code>\n" +
-      "Генерирует через Google Flow; запасной вариант — бесплатный SANA.\n\n" +
       "<b>Калькулятор</b>\n" +
       "<code>/AstroAI Calculator (8-3)*4^2</code>\n" +
       "Решит пример и объяснит решение по шагам.\n\n" +
@@ -541,7 +541,6 @@ export default async function handler(req, res) {
       "<b>Группа и админы</b>\n" +
       "<code>/AstroAI admin</code>\n" +
       "Откроет настройки модерации группы.\n\n" +
-      "<code>/AstroAI show_build</code> — сведения о сборке Vercel (только админам группы)\n\n" +
       "<code>/forward_info</code>\n" +
       "Покажет ID чата.\n\n" +
       "<code>/start</code> — показать это сообщение ещё раз"
@@ -568,12 +567,6 @@ export default async function handler(req, res) {
     // /AstroAI без запроса, а также start/help — поздороваться и рассказать о функциях
     if (!raw || /^(start|старт|help|помощь|справка|команды|menu|меню)$/i.test(raw)) {
       await tgSend({ text: astroWelcomeText() });
-      return { ok: true };
-    }
-    // /AstroAI New Year's Greetings — таймер до Нового года по МСК и поздравление
-    if (/^new\s*years?(?:'s)?(?:\s*greetings?)?$/i.test(raw) ||
-        /^(с\s+новым\s+годом|новый\s+год|новогодн(?:ее|ие)\s+поздравление)$/i.test(raw)) {
-      await tgSend({ text: newYearModule.buildNewYearGreeting(), link_preview_options: { is_disabled: true } });
       return { ok: true };
     }
     // /AstroAI Search <запрос> или просто /AstroAI <запрос> — поиск в интернете
@@ -769,6 +762,7 @@ export default async function handler(req, res) {
     const msgText = message && message.text ? String(message.text) : "";
     const m = msgText.match(/^\/astroai\s+admin(?:\s+([\s\S]+))?$/i);
     const showBuild = /^\/astroai\s+show_build\s*$/i.test(msgText);
+    if (showBuild && !SHOW_BUILD_ENABLED) return { ok: true };
     if (!m && !showBuild) return null;
     const rest = m ? (m[1] || "").trim() : "";
     const chat = message.chat || {};
@@ -1253,6 +1247,10 @@ export default async function handler(req, res) {
     // /AstroAI Pictures — Google Flow (браузер с куками FLOW_COOKIES или API USEAPI_TOKEN),
     // запасной SANA. Ответ Telegram сразу, генерация — в waitUntil.
     if (picturesModule.command(update.message, process.env.BOT_USERNAME || "AstroAI_1324bot")) {
+      if (!PICTURES_ENABLED) {
+        res.status(200).json({ ok: true });
+        return;
+      }
       const flow = process.env.FLOW_COOKIES ? {
         cookies: process.env.FLOW_COOKIES,
         timeoutMs: 240000
