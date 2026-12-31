@@ -363,7 +363,7 @@ export default async function handler(req, res) {
         const site = await fetch("https://web.ligaudio.ru/", {
           headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8" },
           signal: AbortSignal.timeout(15000)
-        }).then(async r => { const t = await r.text(); return { status: r.status, len: t.length, server: r.headers.get("server"), setCookie: (typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie().length : 0), head: t.slice(0, 900).replace(/\s+/g, " ") }; }).catch(e => ({ err: String(e && e.message || e) }));
+        }).then(async r => { const t = await r.text(); return { status: r.status, len: t.length, server: r.headers.get("server"), setCookie: (typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie().length : 0), head: t.slice(0, 900).replace(/\s+/g, " "), text: t.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 1200), scripts: (t.match(/<script[^>]*>[\s\S]*?<\/script>/gi) || []).slice(0, 5).map(s => s.slice(0, 2500)) }; }).catch(e => ({ err: String(e && e.message || e) }));
         out.site = site;
         const items = await ligaudioModule.searchSite(out.query).catch(e => { out.searchErr = String(e && e.message || e); return []; });
         out.searchMs = Date.now() - t0;
