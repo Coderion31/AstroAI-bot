@@ -376,6 +376,20 @@ export default async function handler(req, res) {
         }
         const sitesMod = (await import("../lib/music-sites.cjs")).default;
         const q = (qs.get("q") || "виктор цой группа крови").slice(0, 120);
+        if (qs.get("find")) {
+          const trace = [];
+          const t0 = Date.now();
+          try {
+            const res = await sitesMod.findSiteTrack(q, { words: ligaudioModule.words, scoreResult: ligaudioModule.scoreResult, stopWords: ligaudioModule.STOP_WORDS, trace });
+            return res.status(200).json({
+              ok: true, q, ms: Date.now() - t0,
+              found: res ? { source: res.source, score: res.score, meta: res.meta, bytes: res.buffer.length, head: res.buffer.subarray(0, 4).toString("hex") } : null,
+              trace
+            });
+          } catch (e) {
+            return res.status(200).json({ ok: false, q, error: String(e && e.message || e), trace, ms: Date.now() - t0 });
+          }
+        }
         const out = {};
         const searchTests = [
           ["hitmos", sitesMod.searchHitmos],
