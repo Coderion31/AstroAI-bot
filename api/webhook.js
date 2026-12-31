@@ -361,7 +361,13 @@ export default async function handler(req, res) {
           if (mode.includes("browser")) headers.Accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
           if (qs.get("range")) headers.Range = "bytes=0-4095";
           try {
-            const r = await fetch(target, { headers, redirect: "follow", signal: AbortSignal.timeout(25000) });
+            const opts = { headers, redirect: "follow", signal: AbortSignal.timeout(25000) };
+            if ((qs.get("method") || "GET").toUpperCase() === "POST") {
+              opts.method = "POST";
+              headers["Content-Type"] = "application/x-www-form-urlencoded";
+              opts.body = qs.get("body") || "";
+            }
+            const r = await fetch(target, opts);
             const buf = Buffer.from(await r.arrayBuffer());
             return res.status(200).json({ ok: true, status: r.status, ct: r.headers.get("content-type"), len: buf.length, head: buf.subarray(0, 4).toString("hex"), text: buf.subarray(0, 400).toString("utf8"), finalHost: (() => { try { return new URL(r.url).hostname; } catch { return ""; } })() });
           } catch (e) {
