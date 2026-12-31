@@ -389,7 +389,7 @@ export default async function handler(req, res) {
   const gint = gintModule.createGint({
     isChatAdmin,
     async deletePrivateCommand(userId, messageId) {
-      // Only called for the allowlisted user's own credential-bearing DM.
+      // Only called for the allowlisted user's own DM containing a legacy password.
       await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/deleteMessage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1245,7 +1245,7 @@ export default async function handler(req, res) {
   const gintHandled = gintMessage && await gint.handle(gintMessage, { edited: Boolean(update.edited_message) });
   // A malformed group command with free text must not bypass ordinary ad moderation.
   if (gintHandled && (gintMessage.chat?.type === "private" ||
-      /^\/astroai(?:@[a-z0-9_]+)?\s+gint(?:\s+-\d+(?:\s+\d+)?)?(?:\s+[A-Za-z0-9_-]{1,128})?\s*$/i.test(
+      /^\/astroai(?:@[a-z0-9_]+)?\s+gint(?:\s+-[1-9]\d*(?:\s+[1-9]\d*)?)?(?:\s+[A-Za-z0-9_-]{32})?\s*$/i.test(
         (gintMessage.text ?? gintMessage.caption).replace(/^[\s\p{Cf}]+/u, "")))) {
     return res.status(200).json({ ok: true });
   }
