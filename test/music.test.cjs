@@ -219,10 +219,88 @@ test("real webhook routes direct Music request before private forwarding and oth
     assert.equal(calls.length, 2);
     assert.equal(calls[1][1].chat_id, OWNER);
     assert.match(calls[1][1].text, /не нашёл/);
+    await run(dm("/AstroAI Music HoliznaCC0 — Phonk ish"));
+    assert.equal(calls.length, 3);
+    assert.match(calls[2][1].text,/freemusicarchive\.org/);
+    assert.match(calls[2][1].text,/CC0/);
   } finally {
     globalThis.fetch = originalFetch;
     for (const [key,value] of Object.entries(old)) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   }
+});
+
+test("FMA reviewed five titles are found and source links are returned without hotlinking", async () => {
+  const { FMA } = require("../lib/music-open.cjs");
+  assert.equal(FMA.length, 5);
+  for (const track of FMA) {
+    const f = fixture();
+    await f.music.handle(dm("/AstroAI Music " + track.artist + " — " + track.title));
+    assert.equal(f.calls.length, 0);
+    assert.ok(f.messages[0].text.includes(track.source));
+    assert.match(f.messages[0].text, /CC0/);
+  }
+});
+
+test("only operator-ingested FMA file ID is sent, never a remote URL", async () => {
+  const f = fixture({env: {...env, MUSIC_CC0_LIBRARY_JSON: JSON.stringify([
+    {slug: "phonk-ish", source: "reviewed-cc0-operator-upload", fileId: F1}
+  ])}});
+  await f.music.handle(group("/AstroAI Music Phonk ish"));
+  assert.equal(f.calls.length, 1);
+  assert.match(f.calls[0][0], /sendAudio$/);
+  const fields = JSON.parse(f.calls[0][1].body);
+  assert.equal(fields.audio, F1);
+  assert.equal(fields.message_thread_id, 7);
+  assert.match(fields.caption, /CC0 1.0/);
+});
+
+test("FMA fails closed with wrong entry, duplicate ID, remote URL, or preview", async () => {
+  const { FMA, fmaFileId } = require("../lib/music-open.cjs");
+  const valid = {slug: "phonk-ish", source: "reviewed-cc0-operator-upload", fileId: F1};
+  for (const records of [[{...valid, slug:"unknown"}],[{...valid,fileId:"https://example.test/a.mp3"}],
+    [valid,{...valid,slug:"pantheon"}],[{...valid,source:"unverified"}]]) {
+    assert.equal(fmaFileId(FMA[0], {...env,MUSIC_CC0_LIBRARY_JSON:JSON.stringify(records)}), null);
+  }
+  assert.equal(fmaFileId(FMA[0], {...env,VERCEL_ENV:"preview",MUSIC_CC0_LIBRARY_JSON:JSON.stringify([valid])}), null);
+});
+
+test("explicit discovery combines FMA and Openverse metadata; no external audio or IDs forwarded", async () => {
+  const calls = [];
+  const valid = {id:"12345678-1234-1234-1234-123456789abc", title:"Synthetic Phonk",creator:"Synthetic",
+    license:"cc0",duration:90000,category:"music",mature:false,url:"https://evil.example/track.mp3"};
+  const f = fixture({fetchImpl:async(url,opts) => {
+    calls.push(url);
+    assert.equal(opts.redirect,"error");
+    const u = new URL(url);
+    assert.equal(u.origin,"https://api.openverse.org");
+    assert.equal(u.pathname,"/v1/audio/");
+    assert.equal(u.searchParams.get("q"),"phonk");
+    assert.equal(u.searchParams.get("license"),"cc0,pdm");
+    assert.equal(u.searchParams.get("category"),"music");
+    return Response.json({results:[valid,{...valid,id:"22345678-1234-1234-1234-123456789abc",license:"by"},
+      {...valid,id:"32345678-1234-1234-1234-123456789abc",duration:1000},
+      {...valid,id:"42345678-1234-1234-1234-123456789abc",mature:true}]});
+  }});
+  await f.music.handle(group("/AstroAI Music поиск: фонк"));
+  assert.equal(calls.length, 1);
+  const reply = f.messages[0].text;
+  assert.match(reply,/Free Music Archive/);
+  assert.match(reply,/Openverse/);
+  assert.match(reply,/https:\/\/openverse\.org\/audio\/12345678/);
+  assert.doesNotMatch(reply,/evil\.example|22345678|32345678|42345678/);
+});
+
+test("Openverse outage and empty results preserve FMA; invalid search does not call provider", async () => {
+  for (const response of [new Response("",{status:429}),Response.json({results:[]})]) {
+    const f = fixture({fetchImpl:async()=>response});
+    await f.music.handle(dm("/AstroAI Music фонк"));
+    assert.match(f.messages[0].text,/Phonk ish/);
+    assert.match(f.messages[0].text,/Openverse/);
+  }
+  const f = fixture();
+  await f.music.handle(dm("/AstroAI Music поиск: https://untrusted.test/secret"));
+  assert.equal(f.calls.length,0);
+  assert.match(f.messages[0].text,/без ссылок/);
 });
