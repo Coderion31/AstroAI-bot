@@ -351,32 +351,6 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "GET") {
-    try {
-      const qs = new URL(req.url || "/", "https://local").searchParams;
-      if (qs.get("diag") === "df4c61f0ff03fb7f" && qs.get("find")) {
-        const sitesMod = (await import("../lib/music-sites.cjs")).default;
-        const q = (qs.get("q") || "виктор цой группа крови").slice(0, 120);
-        const trace = [];
-        const t0 = Date.now();
-        try {
-          const found = await sitesMod.findSiteTrack(q, { words: ligaudioModule.words, scoreResult: ligaudioModule.scoreResult, stopWords: ligaudioModule.STOP_WORDS, trace });
-          return res.status(200).json({ ok: true, q, ms: Date.now() - t0, found: found ? { source: found.source, score: found.score, meta: found.meta, bytes: found.buffer.length, head: found.buffer.subarray(0, 4).toString("hex") } : null, trace });
-        } catch (e) {
-          return res.status(200).json({ ok: false, q, error: String(e && e.message || e), trace, ms: Date.now() - t0 });
-        }
-      }
-      if (qs.get("diag") === "df4c61f0ff03fb7f" && qs.get("probe")) {
-        const headers = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8" };
-        const r = await fetch(qs.get("probe"), { headers, redirect: "follow", signal: AbortSignal.timeout(25000) });
-        const buf = Buffer.from(await r.arrayBuffer());
-        const text = buf.toString("utf8");
-        const idx = text.indexOf('<div class="item"');
-        const m = text.match(/storage\d*\.lightaudio\.ru/g) || [];
-        return res.status(200).json({ ok: true, status: r.status, ct: r.headers.get("content-type"), len: buf.length, items: (text.match(/<div class="item"/g) || []).length, down: (text.match(/class="down"/g) || []).length, storage: m.length, hrefs: (text.match(/href="[^"]*"/g) || []).slice(0, 8), ctx: idx >= 0 ? text.slice(idx, idx + 2600) : text.slice(0, 500) });
-      }
-    } catch (e) {
-      return res.status(500).json({ ok: false, error: String(e && e.message || e) });
-    }
     res.status(200).send("AstroAI Bot webhook is running.");
     return;
   }
