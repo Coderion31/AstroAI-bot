@@ -51,3 +51,34 @@ No additional credentials, subscriptions or paid APIs are required for use of th
 `node --test test/music.test.cjs`
 
 All inputs, Telegram calls, IDs and MP3 byte buffers in tests are synthetic. Real music is neither fetched nor produced by the tests. The archive transport uses a dummy header/zero buffer to exercise exact size and request contract; this does not prove live availability or audio quality.
+
+## Modern catalog: FMA and Openverse
+
+The five Free Music Archive track pages were individually checked on 2026-12-31:
+[Phonk ish](https://freemusicarchive.org/music/holiznacc0/phonk-aura-farming/phonk-ish/),
+[Phonk Remix](https://freemusicarchive.org/music/holiznacc0/phonk-aura-farming/phonk-remix/),
+[Pantheon](https://freemusicarchive.org/music/holiznacc0/phonk-aura-farming/pantheon/),
+[ONLY HUMAN](https://freemusicarchive.org/music/holiznacc0/phonk-aura-farming/only-human/),
+[Re Adusjtment](https://freemusicarchive.org/music/holiznacc0/phonk-aura-farming/re-adusjtment/).
+The creator's album notice and per-track CC0 1.0 marks agree. No audio was fetched.
+FMA [app-developer rules](https://freemusicarchive.org/app-developers) prohibit hotlinking
+and scraping user queries; official track downloads require sign-in.
+No runtime FMA requests are made. The bot returns source pages unless the operator has
+lawfully downloaded and uploaded the specific reviewed CC0 recording to the bot's own
+media library, checked underlying composition/recording/sample rights, and configured
+production-only sensitive `MUSIC_CC0_LIBRARY_JSON` as an array of
+`{slug, source:"reviewed-cc0-operator-upload", fileId}`.
+No remote URL or unspecified catalog item is accepted. Do not mix with private user
+file IDs; the reviewed CC0 catalog is eligible for delivery in groups.
+No file IDs are currently provisioned by this change.
+
+`/AstroAI Music фонк` and `/AstroAI Music поиск: <title or genre>` request up to ten
+anonymous Openverse metadata results (category music, CC0/PDM, minimum 60 seconds,
+five links maximum). The explicit search query alone is sent to Openverse, never
+Telegram identity or chat data. Candidate pages use canonical Openverse IDs;
+their external audio URLs are never fetched or forwarded. Verify each item's
+rights at source before any future import. Queries containing URLs, mentions or
+control characters are rejected. No API credentials, retries, or paid fallback.
+The API returned HTTP 200 on a real metadata-only query for phonk, but no
+category=music results; the five FMA links remain useful. See Openverse
+[terms](https://docs.openverse.org/terms_of_service.html).
