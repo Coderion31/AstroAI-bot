@@ -47,6 +47,7 @@ function fixture(overrides = {}) {
         fake.set([73, 68, 51]); // synthetic marker, not actual audio
         return new Response(fake, { status: 200, headers: { "content-length": String(track.size) } });
       }
+      if (url.startsWith("https://api.audius.co/v1/tracks/search?")) return Response.json({data:[]});
       assert.equal(url, "https://api.telegram.org/bot987654:synthetic/sendAudio");
       return { ok: true, json: async () => ({ ok: true }) };
     },
@@ -92,7 +93,7 @@ test("authorized private track only goes to its same numeric owner through file 
 test("group and other owner never retrieve or reveal personal track", async () => {
   for (const message of [
     group("/AstroAI Music личная: Synthetic Artist — Blue Window"),
-    dm("/AstroAI Music Synthetic Artist — Blue Window", { from: { id: OTHER }, chat: { id: OTHER, type: "private" } }),
+    dm("/AstroAI Music личная: Synthetic Artist — Blue Window", { from: { id: OTHER }, chat: { id: OTHER, type: "private" } }),
     dm("/AstroAI Music Synthetic Artist — Blue Window", { from: { id: OTHER } })
   ]) {
     const f = fixture();
@@ -112,8 +113,8 @@ test("group and other owner never retrieve or reveal personal track", async () =
   ]) }), []);
 });
 
-test("ambiguity, wrong artist, unknown title never initiate any audio/network requests", async () => {
-  for (const text of ["Blue Window", "Wrong Artist — Blue Window", "Unknown synthetic song", "@channel Some track"]) {
+test("ambiguity, explicit personal miss and invalid title never initiate network requests", async () => {
+  for (const text of ["Blue Window", "личная: Wrong Artist — Blue Window", "архив: Unknown synthetic song", "@channel Some track"]) {
     const f = fixture();
     await f.music.handle(dm("/AstroAI Music " + text));
     assert.equal(f.calls.length, 0);
@@ -195,6 +196,10 @@ test("real webhook routes direct Music request before private forwarding and oth
   for (const [k,v] of Object.entries(settings)) { old[k] = process.env[k]; process.env[k] = v; }
   const calls = [];
   globalThis.fetch = async (url, opts) => {
+    if (url.startsWith("https://api.audius.co/v1/tracks/search?")) {
+      calls.push([url, null]);
+      return Response.json({data:[]});
+    }
     const body = JSON.parse(opts.body);
     calls.push([url, body]);
     if (url.endsWith("/sendAudio") || url.endsWith("/sendMessage")) {
@@ -216,13 +221,14 @@ test("real webhook routes direct Music request before private forwarding and oth
     assert.equal(calls[0][1].audio, F1);
     assert.equal(calls[0][1].chat_id, OWNER);
     await run(dm("/AstroAI Music Unknown synthetic record"));
-    assert.equal(calls.length, 2);
-    assert.equal(calls[1][1].chat_id, OWNER);
-    assert.match(calls[1][1].text, /не нашёл/);
-    await run(dm("/AstroAI Music HoliznaCC0 — Phonk ish"));
     assert.equal(calls.length, 3);
-    assert.match(calls[2][1].text,/freemusicarchive\.org/);
-    assert.match(calls[2][1].text,/CC0/);
+    assert.match(calls[1][0],/api\.audius\.co/);
+    assert.equal(calls[2][1].chat_id, OWNER);
+    assert.match(calls[2][1].text, /не нашёл/);
+    await run(dm("/AstroAI Music HoliznaCC0 — Phonk ish"));
+    assert.equal(calls.length, 4);
+    assert.match(calls[3][1].text,/freemusicarchive\.org/);
+    assert.match(calls[3][1].text,/CC0/);
   } finally {
     globalThis.fetch = originalFetch;
     for (const [key,value] of Object.entries(old)) {
@@ -274,6 +280,7 @@ test("explicit discovery combines FMA and Openverse metadata; no external audio 
     calls.push(url);
     assert.equal(opts.redirect,"error");
     const u = new URL(url);
+    if (u.origin === "https://api.audius.co") return Response.json({data:[]});
     assert.equal(u.origin,"https://api.openverse.org");
     assert.equal(u.pathname,"/v1/audio/");
     assert.equal(u.searchParams.get("q"),"phonk");
@@ -284,7 +291,7 @@ test("explicit discovery combines FMA and Openverse metadata; no external audio 
       {...valid,id:"42345678-1234-1234-1234-123456789abc",mature:true}]});
   }});
   await f.music.handle(group("/AstroAI Music поиск: фонк"));
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   const reply = f.messages[0].text;
   assert.match(reply,/Free Music Archive/);
   assert.match(reply,/Openverse/);
@@ -303,4 +310,86 @@ test("Openverse outage and empty results preserve FMA; invalid search does not c
   await f.music.handle(dm("/AstroAI Music поиск: https://untrusted.test/secret"));
   assert.equal(f.calls.length,0);
   assert.match(f.messages[0].text,/без ссылок/);
+});
+
+const audiusRow = (extra = {}) => ({
+  id: "Ab123", title: "Synthetic Phonk", user: {name: "Example Artist", handle:"exampleartist"},
+  permalink: "/exampleartist/synthetic-phonk", duration: 123,
+  is_available:true, is_streamable:true,is_stream_gated:false,is_unlisted:false,
+  is_delete:false,is_scheduled_release:false,download:"https://bad.example/file.mp3",
+  stream:"https://bad.example/stream", license:"All rights reserved", ...extra
+});
+test("ordinary title/artist request uses Audius metadata and correct exact link, never audio", async () => {
+  const calls = [];
+  const f = fixture({fetchImpl:async(url,opts)=>{
+    calls.push(url);
+    const u = new URL(url);
+    assert.equal(u.origin,"https://api.audius.co");
+    assert.equal(u.pathname,"/v1/tracks/search");
+    assert.equal(u.searchParams.get("query"),"example artist synthetic phonk");
+    assert.equal(u.searchParams.get("limit"),"10");
+    assert.equal(opts.redirect,"error");
+    assert.deepEqual(Object.keys(opts.headers),["Accept"]);
+    return Response.json({data:[audiusRow({id:"Ab124",title:"Different track",permalink:"/exampleartist/different"}),audiusRow()]});
+  }});
+  await f.music.handle(group("/AstroAI Music Example Artist — Synthetic Phonk"));
+  assert.equal(calls.length,1);
+  assert.match(f.messages[0].text,/точные совпадения запроса/);
+  assert.match(f.messages[0].text,/https:\/\/audius\.co\/exampleartist\/synthetic-phonk/);
+  assert.doesNotMatch(f.messages[0].text,/Different track|bad\.example/);
+  assert.equal(f.messages[0].message_thread_id,7);
+});
+test("Audius results reject gated/unlisted/unavailable, invalid path, injected links, duplicate IDs", () => {
+  const {readResults}=require("../lib/music-audius.cjs");
+  const rows=readResults({data:[audiusRow(),audiusRow(),
+    audiusRow({id:"Ab124",is_stream_gated:true}),audiusRow({id:"Ab125",is_unlisted:true}),
+    audiusRow({id:"Ab126",is_available:false}),audiusRow({id:"Ab127",permalink:"//evil.test/file"}),
+    audiusRow({id:"Ab128",permalink:"/other/track"}),audiusRow({id:"Ab129",title:"https://bad.test/track"}),
+    audiusRow({id:"Ab130",is_streamable:false}),audiusRow({id:"Ab131",is_delete:true})]});
+  assert.equal(rows.length,1);
+  assert.deepEqual(Object.keys(rows[0]),["kind","id","title","artist","artists","duration","source"]);
+});
+test("Audius miss is labeled approximate and API errors have no paid fallback", async () => {
+  const f=fixture({fetchImpl:async()=>Response.json({data:[audiusRow()]})});
+  await f.music.handle(dm("/AstroAI Music Other Artist — Synthetic Phonk"));
+  assert.match(f.messages[0].text,/точное совпадение не подтверждено/);
+  let count=0;
+  const outage=fixture({fetchImpl:async()=>{count++;return new Response("",{status:429});}});
+  await outage.music.handle(dm("/AstroAI Music Unknown Title"));
+  assert.equal(count,1);
+  assert.match(outage.messages[0].text,/временно недоступен/);
+});
+test("Audius explicit source and combined genre search work; no media endpoints", async () => {
+  const urls=[];
+  const f=fixture({fetchImpl:async url=>{
+    urls.push(url);
+    if(url.startsWith("https://api.audius.co/v1/tracks/search?"))return Response.json({data:[audiusRow()]});
+    assert.match(url,/^https:\/\/api\.openverse\.org\/v1\/audio\/\?/);
+    return Response.json({results:[]});
+  }});
+  await f.music.handle(dm("/AstroAI Music audius: фонк"));
+  assert.equal(urls.length,1);
+  assert.match(f.messages[0].text,/Audius/);
+  await f.music.handle(dm("/AstroAI Music фонк"));
+  assert.equal(urls.length,3);
+  assert.match(f.messages[1].text,/Audius/);
+  assert.match(f.messages[1].text,/Free Music Archive/);
+});
+test("ordinary group message in pending prompt must not be sent to Audius; exact reply can", async () => {
+  const f=fixture();
+  await f.music.handle(group("/AstroAI Music"));
+  await f.music.handle(group("Sensitive unrelated conversation"));
+  assert.equal(f.calls.length,0);
+  await f.music.handle(group("/AstroAI Music"));
+  const prompt={from:{id:987654},text:"Название Трека?",message_id:103};
+  await f.music.handle(group("Synthetic Phonk",{reply_to_message:prompt}));
+  assert.equal(f.calls.length,1);
+  assert.match(f.calls[0][0],/api\.audius\.co/);
+});
+test("Audius rejects links and mentions before external request", async () => {
+  const f=fixture();
+  for(const name of ["https://bad.test/thing","audius: @private","audius: https://bad.test","личная: Missing"]) {
+    await f.music.handle(dm("/AstroAI Music "+name));
+  }
+  assert.equal(f.calls.length,0);
 });
