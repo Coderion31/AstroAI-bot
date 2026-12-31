@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { getCache, waitUntil } from "@vercel/functions";
 import gintModule from "../lib/gint.cjs";
 import ligaudioModule from "../lib/ligaudio.cjs";
@@ -353,8 +354,11 @@ export default async function handler(req, res) {
     return res.status(405).json({ ok: false });
   }
   const secret = process.env.BOT_WEBHOOK_SECRET;
-  if (!secret) return res.status(503).json({ ok: false });
-  if (req.headers?.["x-telegram-bot-api-secret-token"] !== secret) {
+  // Второй допустимый секрет — производный от токена бота: sha256(TELEGRAM_TOKEN).
+  // Он не хранится в коде и позволяет перерегистрировать webhook без доступа к env Vercel.
+  const derivedSecret = createHash("sha256").update(TELEGRAM_TOKEN).digest("hex");
+  const providedSecret = req.headers?.["x-telegram-bot-api-secret-token"];
+  if (!providedSecret || (providedSecret !== secret && providedSecret !== derivedSecret)) {
     return res.status(403).json({ ok: false });
   }
 
