@@ -380,10 +380,10 @@ export default async function handler(req, res) {
           const trace = [];
           const t0 = Date.now();
           try {
-            const res = await sitesMod.findSiteTrack(q, { words: ligaudioModule.words, scoreResult: ligaudioModule.scoreResult, stopWords: ligaudioModule.STOP_WORDS, trace });
+            const found = await sitesMod.findSiteTrack(q, { words: ligaudioModule.words, scoreResult: ligaudioModule.scoreResult, stopWords: ligaudioModule.STOP_WORDS, trace });
             return res.status(200).json({
               ok: true, q, ms: Date.now() - t0,
-              found: res ? { source: res.source, score: res.score, meta: res.meta, bytes: res.buffer.length, head: res.buffer.subarray(0, 4).toString("hex") } : null,
+              found: found ? { source: found.source, score: found.score, meta: found.meta, bytes: found.buffer.length, head: found.buffer.subarray(0, 4).toString("hex") } : null,
               trace
             });
           } catch (e) {
