@@ -514,7 +514,7 @@ export default async function handler(req, res) {
   // Текст приветствия / перечня всех функций
   function astroWelcomeText() {
     return (
-      "👋 <b>Привет! Я бот. Build: GW-20261231-01</b>\n\n" +
+      "👋 <b>Привет! Я бот.</b>\n\n" +
       "Нажми на команду в рамке — она скопируется целиком.\n\n" +
       "🎵 <b>Поиск музыки</b>\n" +
       "<code>/AstroAI music</code> — в личке или группе: спрошу название трека и пришлю mp3\n" +
