@@ -524,24 +524,21 @@ export default async function handler(req, res) {
   // Текст приветствия / перечня всех функций
   function astroWelcomeText() {
     return (
-      "👋 <b>Привет! Я бот.</b>\n\n" +
+      "<b>Привет! Я AstroAI.</b>\n\n" +
       "Нажми на команду в рамке — она скопируется целиком.\n\n" +
-      "🎵 <b>Поиск музыки</b>\n" +
+      "<b>Поиск музыки</b>\n" +
       "<code>/AstroAI music</code> — в личке или группе: спрошу название трека и пришлю mp3\n" +
       "Или просто напиши в личку исполнителя и название, например: <code>Виктор Цой — Группа крови</code>\n\n" +
-      "🎨 <b>Картинка</b>\n" +
+      "<b>Картинка</b>\n" +
       "<code>/AstroAI Pictures кот в шляпе</code>\n" +
-      "Нарисует картинку по описанию (бесплатный SANA, до 768×768).\n\n" +
-      "🧮 <b>Калькулятор</b>\n" +
+      "Генерирует через Google Flow; запасной вариант — бесплатный SANA.\n\n" +
+      "<b>Калькулятор</b>\n" +
       "<code>/AstroAI Calculator (8-3)*4^2</code>\n" +
       "Решит пример и объяснит решение по шагам.\n\n" +
-      "🌐 <b>Поиск в интернете</b>\n" +
-      "<code>/AstroAI Search Егор Летов</code>\n" +
-      "Найду открытую информацию по всему интернету: люди, рэперы, страны, исторические события. Можно и просто спросить: <code>/AstroAI Почему небо голубое?</code>\n\n" +
-      "🎄 <b>Новый год</b>\n" +
-      "<code>/AstroAI New Year's Greetings</code>\n" +
-      "Покажет таймер до Нового года по Москве (МСК) и поздравит.\n\n" +
-      "🛡️ <b>Группа и админы</b>\n" +
+      "<b>Поиск в интернете</b>\n" +
+      "<code>/AstroAI Search Почему небо голубое?</code>\n" +
+      "Найдёт короткий ответ.\n\n" +
+      "<b>Группа и админы</b>\n" +
       "<code>/AstroAI admin</code>\n" +
       "Откроет настройки модерации группы.\n\n" +
       "<code>/AstroAI show_build</code> — сведения о сборке Vercel (только админам группы)\n\n" +
@@ -568,8 +565,8 @@ export default async function handler(req, res) {
     const m = text.match(/^\/astroai(?:\s+([\s\S]+))?$/i);
     if (!m) return null;
     const raw = (m[1] ? m[1].trim() : "").replace(/[’‘`´]/g, "'");
-    // /AstroAI start (или help/помощь) — поздороваться и рассказать о функциях
-    if (/^(start|старт|help|помощь|справка|команды|menu|меню)$/i.test(raw)) {
+    // /AstroAI без запроса, а также start/help — поздороваться и рассказать о функциях
+    if (!raw || /^(start|старт|help|помощь|справка|команды|menu|меню)$/i.test(raw)) {
       await tgSend({ text: astroWelcomeText() });
       return { ok: true };
     }
