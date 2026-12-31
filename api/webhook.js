@@ -6,6 +6,9 @@ import picturesModule from "../lib/pictures.cjs";
 import modState from "../lib/mod-state.cjs";
 const { createModerationStore, BotStateError } = modState;
 
+// Генерация картинки (Google Flow / SANA) идёт в waitUntil — даём функции до 60 с.
+export const config = { maxDuration: 60 };
+
 // ============================================================
 // /AstroAI Calculator: безопасный калькулятор с пошаговым решением
 // Собственный парсер без eval — ничего не выполняется кроме арифметики.
@@ -525,7 +528,7 @@ export default async function handler(req, res) {
       "Или просто напиши в личку исполнителя и название, например: <code>Виктор Цой — Группа крови</code>\n\n" +
       "🎨 <b>Картинка</b>\n" +
       "<code>/AstroAI Pictures кот в шляпе</code>\n" +
-      "Рисует бесплатный SANA (до 768×768).\n\n" +
+      "Генерирует через Google Flow (Nano Banana); запасной вариант — бесплатный SANA.\n\n" +
       "🧮 <b>Калькулятор</b>\n" +
       "<code>/AstroAI Calculator (8-3)*4^2</code>\n" +
       "Решит пример и объяснит решение по шагам.\n\n" +
@@ -1248,11 +1251,19 @@ export default async function handler(req, res) {
       return;
     }
 
-    // /AstroAI Pictures — бесплатный SANA. Ответ Telegram сразу, генерация — в waitUntil.
+    // /AstroAI Pictures — Google Flow (Nano Banana) через API useapi.net, запасной SANA.
+    // Ответ Telegram сразу, генерация — в waitUntil.
     if (picturesModule.command(update.message, process.env.BOT_USERNAME || "AstroAI_1324bot")) {
+      const flow = process.env.USEAPI_TOKEN ? {
+        apiToken: process.env.USEAPI_TOKEN,
+        model: process.env.FLOW_MODEL || "nano-banana-2-lite",
+        aspectRatio: process.env.FLOW_ASPECT || "1:1",
+        email: process.env.FLOW_EMAIL || ""
+      } : null;
       waitUntil(picturesModule.handleMedia(update.message, {
         send: tgSend, token: TELEGRAM_TOKEN,
-        botUsername: process.env.BOT_USERNAME || "AstroAI_1324bot"
+        botUsername: process.env.BOT_USERNAME || "AstroAI_1324bot",
+        flow
       }).catch(() => console.warn("Pictures delivery unavailable")));
       res.status(200).json({ ok: true });
       return;
