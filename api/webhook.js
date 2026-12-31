@@ -377,6 +377,33 @@ export default async function handler(req, res) {
           const t = await r.text();
           probe.proxyNorm = { status: r.status, len: t.length, title: (t.match(/<title>([^<]*)<\/title>/i) || [])[1], items: (t.match(/class="down"/g) || []).length, parsed: ligaudioModule.parseResults(t).length, head: t.slice(0, 200).replace(/\s+/g, " ") };
         } catch (e) { probe.proxyNorm = { err: String(e && e.message || e) }; }
+        probe.multi = {};
+        {
+          const qn2 = "виктор цой группа крови".split(" ").map(encodeURIComponent).join("+");
+          const tgt = "https://web.ligaudio.ru/mp3/" + qn2;
+          const encT = encodeURIComponent(tgt);
+          const defs = {
+            allorigins_raw: "https://api.allorigins.win/raw?url=" + encT,
+            allorigins_get: "https://api.allorigins.win/get?url=" + encT,
+            codetabs: "https://api.codetabs.com/v1/proxy?quest=" + encT,
+            cors_eu: "https://cors.eu.org/" + tgt,
+            cors_workers: "https://test.cors.workers.dev/?" + tgt,
+            thingproxy: "https://thingproxy.freeboard.io/fetch/" + tgt,
+            yacdn: "https://yacdn.org/proxy/" + tgt,
+            isomorphic: "https://cors.isomorphic-git.org/" + tgt,
+            garimeh: "https://corsproxy.garmeeh.workers.dev/?url=" + encT,
+            corsfix: "https://proxy.corsfix.com/?" + tgt,
+            jina: "https://r.jina.ai/" + tgt,
+            corsproxy_io: "https://corsproxy.io/?url=" + encT
+          };
+          await Promise.all(Object.entries(defs).map(async ([name, u]) => {
+            try {
+              const r = await fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", Accept: "text/html,*/*" }, signal: AbortSignal.timeout(15000) });
+              const t = await r.text();
+              probe.multi[name] = { status: r.status, len: t.length, items: (t.match(/class="down"/g) || []).length, title: (t.match(/<title>([^<]*)<\/title>/i) || [])[1] || "", head: t.slice(0, 100).replace(/\s+/g, " ") };
+            } catch (e) { probe.multi[name] = { err: String(e && e.message || e) }; }
+          }));
+        }
         out.probe = probe;
         const t0 = Date.now();
         const items = await ligaudioModule.searchSite(out.query).catch(e => { out.searchErr = String(e && e.message || e); return []; });
