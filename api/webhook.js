@@ -354,6 +354,20 @@ export default async function handler(req, res) {
     try {
       const qs = new URL(req.url || "/", "https://local").searchParams;
       if (qs.get("diag") === "df4c61f0ff03fb7f") {
+        if (qs.get("probe")) {
+          const target = qs.get("probe");
+          const mode = qs.get("h") || "";
+          const headers = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8" };
+          if (mode.includes("browser")) headers.Accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+          if (qs.get("range")) headers.Range = "bytes=0-4095";
+          try {
+            const r = await fetch(target, { headers, redirect: "follow", signal: AbortSignal.timeout(25000) });
+            const buf = Buffer.from(await r.arrayBuffer());
+            return res.status(200).json({ ok: true, status: r.status, ct: r.headers.get("content-type"), len: buf.length, head: buf.subarray(0, 4).toString("hex"), text: buf.subarray(0, 400).toString("utf8"), finalHost: (() => { try { return new URL(r.url).hostname; } catch { return ""; } })() });
+          } catch (e) {
+            return res.status(200).json({ ok: false, error: String(e && e.message || e).slice(0, 240) });
+          }
+        }
         const sitesMod = (await import("../lib/music-sites.cjs")).default;
         const q = (qs.get("q") || "виктор цой группа крови").slice(0, 120);
         const out = {};
