@@ -1,4 +1,4 @@
-import { waitUntil } from "@vercel/functions";
+import { getCache, waitUntil } from "@vercel/functions";
 import gintModule from "../lib/gint.cjs";
 import ligaudioModule from "../lib/ligaudio.cjs";
 import modState from "../lib/mod-state.cjs";
@@ -387,6 +387,11 @@ export default async function handler(req, res) {
     return r.json();
   }
 
+  // Кэш ожидания ответа на вопрос «Название Трека?» (как в прежнем /AstroAI Music).
+  function getPromptCache() {
+    return getCache({ namespace: "astroai-ligaudio-prompts-" + TELEGRAM_TOKEN.split(":")[0] });
+  }
+
   const gint = gintModule.createGint({
     isChatAdmin,
     async deletePrivateCommand(userId, messageId) {
@@ -511,8 +516,8 @@ export default async function handler(req, res) {
       "👋 <b>Привет! Я бот.</b>\n\n" +
       "Нажми на команду в рамке — она скопируется целиком.\n\n" +
       "🎵 <b>Поиск музыки</b>\n" +
-      "<code>Виктор Цой — Группа крови</code>\n" +
-      "Напиши в личку исполнителя и название — найду трек на web.ligaudio.ru и пришлю mp3.\n\n" +
+      "<code>/AstroAI music</code> — в личке или группе: спрошу название трека и пришлю mp3\n" +
+      "Или просто напиши в личку исполнителя и название, например: <code>Виктор Цой — Группа крови</code>\n\n" +
       "🧮 <b>Калькулятор</b>\n" +
       "<code>/AstroAI Calculator (8-3)*4^2</code>\n" +
       "Решит пример и объяснит решение по шагам.\n\n" +
@@ -1204,12 +1209,29 @@ export default async function handler(req, res) {
       return;
     }
 
+    // /AstroAI music [исполнитель — название] — до Википедии, иначе ушло бы в неё.
+    const musicCmd = await ligaudioModule.handleCommand(update.message, {
+      token: TELEGRAM_TOKEN, send: tgSend, getPromptCache
+    }).catch(() => false);
+    if (musicCmd) {
+      res.status(200).json({ ok: true });
+      return;
+    }
+
     const astro = await handleAstro(update.message.text);
     if (astro) {
       res.status(200).json({ ok: true });
       return;
     }
     // КОМАНДЫ (кроме /AstroAI) обрабатываются ниже как обычно
+  }
+
+  // Ответ на вопрос «Название Трека?» — в группах и в личке (следующее сообщение
+  // автора вопроса или реплай на сообщение бота).
+  if (update.message && update.message.text &&
+      await ligaudioModule.handleReply(update.message, { token: TELEGRAM_TOKEN, send: tgSend, getPromptCache })
+        .catch(() => false)) {
+    return res.status(200).json({ ok: true });
   }
 
   // --- /forward_info: показать ID чата, откуда последний апдейт (кроме лички) ---
@@ -1237,7 +1259,7 @@ export default async function handler(req, res) {
   // Отвечаем Telegram сразу, а поиск/скачивание/отправка идут в waitUntil.
   if (update.message && update.message.text && update.message.chat?.type === "private") {
     waitUntil(
-      ligaudioModule.handlePrivateQuery(update.message, { token: TELEGRAM_TOKEN, send: tgSend })
+      ligaudioModule.handleQuery(update.message, { token: TELEGRAM_TOKEN, send: tgSend })
         .catch(() => console.warn("Ligaudio delivery unavailable"))
     );
     return res.status(200).json({ ok: true });
