@@ -351,6 +351,26 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "GET") {
+    let sp = null;
+    try { sp = new URL(req.url || "/", "https://x").searchParams; } catch {}
+    const diagKey = sp ? (sp.get("diag") || "") : "";
+    if (diagKey) {
+      const derivedShort = createHash("sha256").update(TELEGRAM_TOKEN).digest("hex").slice(0, 16);
+      if (diagKey !== derivedShort) { res.status(403).json({ ok: false }); return; }
+      const out = { ok: true };
+      const t0 = Date.now();
+      try {
+        const scRaw = await import("../lib/soundcloud.cjs");
+        const scMod = scRaw.default || scRaw;
+        const trace = [];
+        const resSc = await scMod.findSoundCloudTrack("Виктор Цой — Группа крови", { words: ligaudioModule.words, scoreResult: ligaudioModule.scoreResult, stopWords: ligaudioModule.STOP_WORDS, trace });
+        out.sc = resSc ? { len: resSc.buffer.length, mime: resSc.mime, ext: resSc.ext, meta: resSc.meta } : null;
+        out.trace = trace;
+      } catch (e) { out.err = String(e && e.stack || e); }
+      out.ms = Date.now() - t0;
+      res.status(200).json(out);
+      return;
+    }
     res.status(200).send("AstroAI Bot webhook is running.");
     return;
   }
@@ -586,6 +606,10 @@ export default async function handler(req, res) {
 
     try {
       const data = await astroSearchModule.searchInternet(query);
+      if (data.blocked) {
+        await tgSend({ text: "⛔ Поиск по запросам для взрослых (18+) отключён." });
+        return { ok: true };
+      }
       const hasAnything = (data.wiki && (data.wiki.extract || data.wiki.title)) ||
         data.results.length > 0 ||
         (data.ddg && (data.ddg.abstract || data.ddg.heading));
