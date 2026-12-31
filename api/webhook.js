@@ -381,6 +381,25 @@ export default async function handler(req, res) {
             out.download = { status: dl.status, ctype: dl.headers.get("content-type"), len: buf.length };
           } catch (e) { out.download = { err: String(e && e.message || e) }; }
         }
+        // Проверка запасного пути через headless Chromium
+        try {
+          const bmodRaw = await import("../lib/ligaudio-browser.cjs");
+          const bmod = bmodRaw.createBrowserClient ? bmodRaw : bmodRaw.default;
+          const tBrowser = Date.now();
+          const client = await bmod.createBrowserClient({ parseResults: ligaudioModule.parseResults });
+          try {
+            out.browserLaunchMs = Date.now() - tBrowser;
+            const tSearch = Date.now();
+            const bItems = await client.searchSite(out.query);
+            out.browser = { ms: Date.now() - tSearch, itemsCount: bItems.length, first: bItems[0] || null };
+            if (bItems[0] && bItems[0].url) {
+              try {
+                const buf = await client.download(bItems[0].url);
+                out.browserDownload = { len: buf.length, head: buf.subarray(0, 3).toString("hex") };
+              } catch (e2) { out.browserDownload = { err: String(e2 && e2.message || e2) }; }
+            }
+          } finally { await client.close(); }
+        } catch (e) { out.browserErr = String(e && e.message || e); }
       } catch (e) { out.error = String(e && e.message || e); }
       res.status(200).json(out);
       return;
