@@ -641,7 +641,8 @@ test("webhook routes GINT attempts before moderation, forwarding or Wikipedia", 
   const originalEnv = {};
   const data = { ...CONFIG, TELEGRAM_TOKEN: "test-token", BOT_WEBHOOK_SECRET: "test-secret", VERCEL_ENV: "production",
     GINT_ENABLED_CHAT_IDS: String(GROUP_A), GINT_GROUP_NOTICES: "",
-    GINT_CONTEXT_SIGNALS_ACTIVATED_AT: String(Math.floor(Date.now() / 1000) - 60) };
+    GINT_CONTEXT_SIGNALS_ACTIVATED_AT: String(Math.floor(Date.now() / 1000) - 60),
+    BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_synthetic_test-token", MOD_STATE_BLOB_STORE_ID: "store_synthetic" };
   for (const [key, val] of Object.entries(data)) {
     originalEnv[key] = process.env[key];
     process.env[key] = val;
@@ -667,8 +668,11 @@ test("webhook routes GINT attempts before moderation, forwarding or Wikipedia", 
       }
       return { ok: true, json: async () => ({ result: body[1].includes("HEXISTS") ? 1 : [] }) };
     }
-    if (url.includes("/contents/state.json")) {
-      return { ok: true, json: async () => ({ sha: "fake-sha", content: "e30=" }) };
+    if (url.startsWith("https://synthetic.private.blob.vercel-storage.com/moderation/state-v1.json")) {
+      return Response.json({mod:{}}, {headers:{etag:'"synthetic-state-v1"'}});
+    }
+    if (url.startsWith("https://vercel.com/api/blob/?pathname=moderation%2Fstate-v1.json")) {
+      return Response.json({etag:'"synthetic-state-v2"', pathname:"moderation/state-v1.json"});
     }
     if (url.endsWith("/editMessageText") || url.endsWith("/answerCallbackQuery")) {
       return { ok: true, json: async () => ({ ok: true }) };
