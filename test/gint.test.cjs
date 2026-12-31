@@ -14,11 +14,8 @@ const SUBJECT = 876543210;
 const FIXED = 20000 * DAY + 3600;
 const PASSWORD = "Synthet1c-" + "x".repeat(22);
 const WRONG_PASSWORD = "WrongOnly_" + "Z".repeat(22);
-const FIXTURE_SALT = Buffer.from("deadbeef".repeat(8), "hex");
-const FIXTURE_VERIFIER = "v1:" + FIXTURE_SALT.toString("hex") + ":" +
-  createHmac("sha256", FIXTURE_SALT).update("gint-password-v1\0").update(PASSWORD, "utf8").digest("hex");
-function command(chatId, subjectId, password = PASSWORD) {
-  return ["/AstroAI GINT", chatId, subjectId, password]
+function command(chatId, subjectId, legacyPassword) {
+  return ["/AstroAI GINT", chatId, subjectId, legacyPassword]
     .filter(value => value !== undefined && value !== null).join(" ");
 }
 const CONFIG = {
@@ -31,8 +28,7 @@ const CONFIG = {
     [GROUP_B]: { moderation: FIXED - 60, label: "Beta" } }),
   GINT_KV_REST_API_TOKEN: "synthetic-token",
   GINT_KV_REST_API_URL: "https://synthetic.upstash.io",
-  GINT_HMAC_KEY: "0123456789abcdef".repeat(4),
-  GINT_PASSWORD_VERIFIER: FIXTURE_VERIFIER
+  GINT_HMAC_KEY: "0123456789abcdef".repeat(4)
 };
 const fakeNotice = "fixture-secret-text"; // synthetic, never from a chat
 
@@ -41,7 +37,7 @@ function fixture(overrides = {}, { navigation = false } = {}) {
   let admin = true;
   let broken = false;
   const calls = [], sends = [], checks = [], errors = [], deletions = [], edits = [], answers = [];
-  const buckets = new Map(), authAttempts = new Map(), sessions = new Map();
+  const buckets = new Map(), sessions = new Map();
   const env = { ...CONFIG, ...overrides };
   if ((Object.hasOwn(overrides, "GINT_ENABLED_CHAT_IDS") || Object.hasOwn(overrides, "GINT_ACTIVATED_AT")) &&
       !Object.hasOwn(overrides, "GINT_GROUP_NOTICES")) delete env.GINT_GROUP_NOTICES;
@@ -56,7 +52,7 @@ function fixture(overrides = {}, { navigation = false } = {}) {
     let result;
     if (command[0] === "SET") {
       const [, key, raw, ex, ttl, nx] = command;
-      assert.match(key, /^gint:nav:v1:[a-f0-9]{64}$/);
+      assert.match(key, /^gint:nav:v2:[a-f0-9]{64}$/);
       assert.equal(ex, "EX"); assert.equal(ttl, 300); assert.equal(nx, "NX");
       if (sessions.get(key)?.expire <= seconds) sessions.delete(key);
       if (sessions.has(key)) return { ok: true, json: async () => ({ result: null }) };
@@ -76,25 +72,6 @@ function fixture(overrides = {}, { navigation = false } = {}) {
       const item = sessions.get(key);
       if (!item || item.value.owner !== owner || item.value.message !== message || item.value.refreshes >= max) result = null;
       else { item.value.refreshes++; result = JSON.stringify(item.value); }
-    } else if (script.includes("INCR")) {
-      assert.equal(keyCount, 1);
-      const [valid, limit, ttl] = args;
-      assert.match(keys[0], /^gint:auth:v1:[a-f0-9]{64}$/);
-      assert.ok(["0", "1"].includes(valid));
-      assert.equal(limit, 5);
-      assert.equal(ttl, 900);
-      const key = keys[0];
-      if (authAttempts.get(key)?.expire <= seconds) authAttempts.delete(key);
-      const before = authAttempts.get(key);
-      if ((before?.attempts || 0) >= limit) result = 0;
-      else if (valid === "1") {
-        authAttempts.delete(key);
-        result = 1;
-      } else {
-        authAttempts.set(key, { attempts: (before?.attempts || 0) + 1,
-          expire: before?.expire || seconds + ttl });
-        result = 0;
-      }
     } else if (script.includes("HEXISTS")) {
       assert.equal(keyCount, 1);
       const [reference, record, maxPerDay, expire] = args;
@@ -132,7 +109,7 @@ function fixture(overrides = {}, { navigation = false } = {}) {
     deletePrivateCommand: async (id, messageId) => deletions.push([id, messageId]),
     onError: message => errors.push(message)
   });
-  return { gint, calls, sends, checks, errors, deletions, edits, answers, buckets, authAttempts, sessions,
+  return { gint, calls, sends, checks, errors, deletions, edits, answers, buckets, sessions, env,
     setTime: value => { seconds = value; }, setAdmin: value => { admin = value; },
     setBroken: value => { broken = value; } };
 }
@@ -213,9 +190,8 @@ test("enrolled chat and current administrator required before storage and again 
   let count = 0;
   f.setAdmin(() => ++count === 1);
   await f.gint.handle(dm(command(GROUP_A)));
-  assert.equal(f.calls.length, 2);
-  assert.match(f.calls[0][1], /INCR/);
-  assert.match(f.calls[1][1], /HVALS/);
+  assert.equal(f.calls.length, 1);
+  assert.match(f.calls[0][1], /HVALS/);
   assert.equal(f.sends.length, 0);
 });
 
@@ -283,78 +259,57 @@ test("storage errors are generic and not misleading zero reports", async () => {
   assert.deepEqual(f.errors, ["GINT event storage unavailable"]);
   await f.gint.handle(dm(command(GROUP_A)));
   assert.equal(f.sends[0][0], VIEWER);
-  assert.match(f.sends[0][1], /не подтверждён/);
+  assert.match(f.sends[0][1], /временно недоступна/);
   assert.doesNotMatch(f.sends[0][1], /: 0/);
-  assert.deepEqual(f.errors, ["GINT event storage unavailable", "GINT auth storage unavailable"]);
+  assert.deepEqual(f.errors, ["GINT event storage unavailable"]);
   f.setBroken(command => command[1].includes("HVALS"));
   await f.gint.handle(dm(command(GROUP_A)));
   assert.match(f.sends[1][1], /временно недоступна/);
   assert.doesNotMatch(f.sends[1][1], /: 0/);
 });
 
-test("missing or malformed report verifier fails closed without stopping event storage", async () => {
-  for (const bad of [undefined, "", "v1:bad:bad", "v2:" + FIXTURE_VERIFIER.slice(3)]) {
+test("old verifier environment is ignored; current verified ID and admin required", async () => {
+  for (const bad of [undefined, "", "v1:bad:bad", "obsolete"]) {
     const f = fixture({ GINT_PASSWORD_VERIFIER: bad });
     assert.equal(await f.gint.handle(dm(command(GROUP_A))), true);
-    assert.equal(f.calls.length, 0);
-    assert.equal(f.checks.length, 0);
-    assert.deepEqual(f.sends, [[VIEWER, "Отчёты GINT временно недоступны."]]);
-    assert.deepEqual(f.deletions, [[VIEWER, 555]]);
-    assert.equal(await f.gint.recordAction(group(), "ad_removed"), true);
     assert.equal(f.calls.length, 1);
-    assert.match(f.calls[0][1], /HEXISTS/);
+    assert.equal(f.sends.length, 1);
+    assert.match(f.sends[0][1], /GINT · Group Intelligence/);
+    assert.equal(f.checks.length, 2);
+    assert.equal(f.deletions.length, 0);
+    assert.equal(await f.gint.recordAction(group(), "ad_removed"), true);
   }
 });
 
-test("one-group password-only syntax, explicit multi-group syntax, no password prompt", async () => {
+test("one-group and multi-group password-free syntax", async () => {
   const single = fixture({ GINT_ENABLED_CHAT_IDS: String(GROUP_A) });
   await single.gint.handle(dm("/AstroAI GINT"));
-  assert.match(single.sends[0][1], /одной команде/);
-  assert.equal(single.calls.length, 0);
+  assert.match(single.sends[0][1], /Группа: -1001234567890/);
+  assert.equal(single.calls.length, 1);
   assert.equal(single.deletions.length, 0);
-  await single.gint.handle(dm(command()));
-  assert.match(single.sends[1][1], /Группа: -1001234567890/);
-  assert.deepEqual(single.deletions, [[VIEWER, 555]]);
-  assert.match(single.calls[0][1], /INCR/);
-  assert.match(single.calls[1][1], /HVALS/);
+  assert.match(single.calls[0][1], /HVALS/);
   const multi = fixture();
   await multi.gint.handle(dm(command()));
   assert.match(multi.sends[0][1], /Суммарная статистика доступных групп: 2/);
-  assert.equal(multi.calls.length, 3);
+  assert.equal(multi.calls.length, 2);
   await multi.gint.handle(dm(command(GROUP_B, SUBJECT)));
   assert.match(multi.sends[1][1], /События участника/);
 });
 
-test("wrong password never reads report; fixed TTL per caller, group-independent lockout", async () => {
+test("legacy password-shaped inputs never read, echo, or authorize reports", async () => {
   const f = fixture();
-  for (let i = 0; i < 5; i++) {
-    f.setTime(FIXED + i * 10);
-    await f.gint.handle(dm(command(i % 2 ? GROUP_A : GROUP_B, null, WRONG_PASSWORD)));
+  for (const text of [command(null, null, PASSWORD), command(GROUP_A, null, WRONG_PASSWORD),
+    command(GROUP_A, SUBJECT, PASSWORD), "/AstroAI GINT " + "9".repeat(32), "/AstroAI GINT 1621"]) {
+    assert.equal(await f.gint.handle(dm(text)), true);
   }
-  assert.equal(f.calls.length, 5);
-  assert.ok(f.calls.every(command => command[1].includes("INCR")));
-  assert.ok(f.sends.every(([, message]) => message.includes("не подтверждён")));
-  assert.equal(f.authAttempts.size, 1);
-  assert.equal([...f.authAttempts.values()][0].expire, FIXED + 900);
-  f.setTime(FIXED + 899);
-  await f.gint.handle(dm(command(GROUP_A)));
-  assert.equal(f.calls.length, 6);
-  assert.match(f.sends.at(-1)[1], /не подтверждён/);
-  assert.ok(f.calls.every(command => !command[1].includes("HVALS")));
-  const secondId = 1234567891;
-  await f.gint.handle(dm(command(GROUP_A), {
-    from: { id: secondId }, chat: { id: secondId, type: "private" }
-  }));
-  assert.equal(f.sends.at(-1)[0], secondId);
-  assert.match(f.sends.at(-1)[1], /GINT · Group Intelligence/);
-  f.setTime(FIXED + 900);
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.checks.length, 0);
+  assert.equal(f.sends.length, 1); // malformed numeric-only request receives syntax, not data
+  assert.match(f.sends[0][1], /Команда в личке/);
+  assert.equal(f.deletions.length, 4);
+  assert.doesNotMatch(JSON.stringify([f.calls, f.sends, f.errors]), new RegExp(PASSWORD + "|" + WRONG_PASSWORD));
   await f.gint.handle(dm(command(GROUP_A)));
   assert.match(f.sends.at(-1)[1], /GINT · Group Intelligence/);
-  assert.equal(f.authAttempts.size, 0);
-  const serialized = JSON.stringify([f.calls, f.sends, f.errors]);
-  assert.ok(!serialized.includes(PASSWORD) && !serialized.includes(WRONG_PASSWORD) &&
-    !serialized.includes(FIXTURE_VERIFIER));
-  assert.ok(f.deletions.every(([id, messageId]) => [VIEWER, secondId].includes(id) && messageId === 555));
 });
 
 test("redact only password-shaped tokens and overlapping entities in malformed group commands", () => {
@@ -620,6 +575,24 @@ test("callbacks fail closed across viewer, message, group, forged selection and 
   assert.match(f.answers.at(-1)[1], /истёк/);
 });
 
+test("old navigation namespace and changed authorization policy cannot reuse sessions", async () => {
+  const f = fixture({}, { navigation: true });
+  await f.gint.handle(dm(command()));
+  const beta = button(f.edits[0], "Beta");
+  const [key, record] = Array.from(f.sessions)[0];
+  f.sessions.delete(key);
+  f.sessions.set(key.replace("nav:v2:", "nav:"), record);
+  f.calls.length = 0;
+  await f.gint.handleCallback(callback(beta.callback_data));
+  assert.equal(readCommands(f).length, 0);
+  assert.equal(f.edits.length, 1);
+  const changed = fixture({ GINT_ALLOWED_USER_IDS: [VIEWER, 1234567891, 1234567898].join(",") }, { navigation: true });
+  changed.sessions.set(key, record);
+  await changed.gint.handleCallback(callback(beta.callback_data));
+  assert.equal(readCommands(changed).length, 0);
+  assert.equal(changed.edits.length, 0);
+});
+
 test("callbacks recheck live group administration before and after each read", async () => {
   const f = fixture({}, { navigation: true });
   await f.gint.recordAction(group(), "ad_removed");
@@ -692,7 +665,7 @@ test("webhook routes GINT attempts before moderation, forwarding or Wikipedia", 
         if (valid) navStored.refreshes++;
         return { ok: true, json: async () => ({ result: valid ? JSON.stringify(navStored) : null }) };
       }
-      return { ok: true, json: async () => ({ result: body[1].includes("INCR") ? Number(body[4]) : body[1].includes("HEXISTS") ? 1 : [] }) };
+      return { ok: true, json: async () => ({ result: body[1].includes("HEXISTS") ? 1 : [] }) };
     }
     if (url.includes("/contents/state.json")) {
       return { ok: true, json: async () => ({ sha: "fake-sha", content: "e30=" }) };
@@ -734,16 +707,13 @@ test("webhook routes GINT attempts before moderation, forwarding or Wikipedia", 
     assert.equal(fetchCalls.length, 0);
     await run(dm(command(GROUP_A, null, WRONG_PASSWORD)));
     assert.deepEqual(fetchCalls.map(([url]) => url.split("/").at(-1)),
-      ["deleteMessage", "getChatAdministrators", "", "sendMessage"]);
-    assert.match(fetchCalls.at(-1)[1].text, /не подтверждён/);
+      ["deleteMessage"]);
     assert.doesNotMatch(JSON.stringify(fetchCalls), new RegExp(WRONG_PASSWORD));
     fetchCalls.length = 0;
     await run(dm(command(GROUP_A)));
     assert.deepEqual(fetchCalls.map(([url]) => url.split("/").at(-1)),
-      ["deleteMessage", "getChatAdministrators", "", "", "", "getChatAdministrators", "sendMessage"]);
-    assert.deepEqual(fetchCalls[0][1], { chat_id: VIEWER, message_id: 555 });
-    assert.match(fetchCalls[2][1][1], /INCR/);
-    assert.match(fetchCalls[3][1][1], /HVALS/);
+      ["getChatAdministrators", "", "", "getChatAdministrators", "sendMessage"]);
+    assert.match(fetchCalls[1][1][1], /HVALS/);
     assert.doesNotMatch(JSON.stringify(fetchCalls), new RegExp(PASSWORD));
     const sent = fetchCalls.at(-1)[1];
     assert.equal(sent.chat_id, VIEWER);

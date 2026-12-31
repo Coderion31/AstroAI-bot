@@ -47,33 +47,18 @@ Before activating:
 | GINT_KV_REST_API_URL | dedicated Upstash HTTPS REST endpoint |
 | GINT_KV_REST_API_TOKEN | dedicated authenticated Redis REST token |
 | GINT_HMAC_KEY | 32 random bytes, hex-encoded (64 hex characters) |
-| GINT_PASSWORD_VERIFIER | secondary-auth verifier, `v1:<64-lowerhex salt>:<64-lowerhex HMAC-SHA256>` |
 | GINT_CONTEXT_SIGNALS_ACTIVATED_AT | optional legacy single-group signals notice timestamp; for mapped groups use each group’s signals field |
 
 Generate the HMAC secret with a local cryptographically secure random
 generator. Do not share the secret in a public log or chat.
-The dedicated GINT_KV_REST_API_URL and GINT_KV_REST_API_TOKEN names match a GINT_KV integration prefix. Generic KV_REST_API_*, UPSTASH_REDIS_REST_* or legacy GINT_REDIS_REST_* variables are intentionally not used as a fallback. Missing/invalid base configuration disables both recording and reports. Missing or invalid password verifier disables reports without changing existing event recording. Each group’s activation timestamp is a lower bound for its stored and reported service/message dates; older queued or edited messages are excluded. Do not backdate notice timestamps.
+The dedicated GINT_KV_REST_API_URL and GINT_KV_REST_API_TOKEN names match a GINT_KV integration prefix. Generic KV_REST_API_*, UPSTASH_REDIS_REST_* or legacy GINT_REDIS_REST_* variables are intentionally not used as a fallback. Missing/invalid base configuration disables both recording and reports. Each group’s activation timestamp is a lower bound for its stored and reported service/message dates; older queued or edited messages are excluded. Do not backdate notice timestamps.
 Use the same HMAC key throughout the retention window; rotating it
 starts a new namespace.
 
-Generate a **new random password** (do not reuse a PIN, exposed secret, or
-any password used elsewhere) and its verifier in a trusted, local process:
-
-```js
-const { randomBytes, createHmac } = require("node:crypto");
-const password = randomBytes(24).toString("base64url");
-const salt = randomBytes(32);
-const verifier = "v1:" + salt.toString("hex") + ":" +
-  createHmac("sha256", salt).update("gint-password-v1\0").update(password, "utf8").digest("hex");
-```
-
-Store only `verifier` in the sensitive production GINT_PASSWORD_VERIFIER
-environment variable. Securely give the newly generated 32-character
-`password` only to the independently verified authorized recipients.
-Do not print secrets to a public console, log, issue, or repository.
-The verifier is independent of GINT_HMAC_KEY; rotating the password and
-verifier does not change event pseudonyms. The password is a second
-factor in addition to the allowlist and current group-admin status.
+Reports use verified numeric Telegram IDs and live administrator checks,
+not a password. The deprecated GINT_PASSWORD_VERIFIER variable is ignored;
+remove it from production settings only after deploying this version.
+Do not rotate GINT_HMAC_KEY merely to remove the password.
 
 ## Enrolling more than one group
 
@@ -115,19 +100,16 @@ The previous bounded TTL and deletion procedure still apply.
 
 ## Usage
 
-In a **private** conversation with the bot, send the whole command once:
-`/AstroAI GINT ID_ГРУППЫ ПАРОЛЬ`.
-`/AstroAI GINT ПАРОЛЬ` works for both one group (as before) and multiple groups (a sum of only currently authorized groups).
+In a **private** conversation with the bot, send:
+`/AstroAI GINT` for one group or a sum of only currently authorized groups.
+Select one group with `/AstroAI GINT ID_ГРУППЫ`.
 For observed actions of a participant whose numeric ID is already known,
-send `/AstroAI GINT ID_ГРУППЫ ID_УЧАСТНИКА ПАРОЛЬ`.
-Never send the password alone or in a group. There is no separate reply
-prompt, session, or password-only access. The bot checks the verifier
-using a constant-time comparison and the dedicated store’s rate limit
-before reading any report records. It makes a best-effort attempt to
-delete the initiating allowlisted user’s own credential-bearing private
-command without echoing the password. Telegram bot DMs are not
-end-to-end encrypted and deletion is not guaranteed; rotate a password
-if it may have been exposed.
+send `/AstroAI GINT ID_ГРУППЫ ID_УЧАСТНИКА`.
+No password is required. Old 32-character password-shaped arguments are
+silently consumed (with a best-effort deletion of the allowlisted user's
+own private message) to avoid exposing previously pasted credentials.
+Telegram bot DMs are not end-to-end encrypted.
+
 There is no participant directory, bulk export or risk score.
 Requests are checked against the three verified IDs, enrolled
 group IDs, and current group administrator status. A known-participant
@@ -136,11 +118,11 @@ person totals nor lists/rankings are generated. No group reply
 or fallback to group delivery is sent. Malformed GINT-prefixed commands are consumed as well and cannot enter generic search or legacy forwarding. The report is protected
 from ordinary Telegram forwarding/saving (screenshots remain possible).
 
-When more than one group is currently available to the password-verified
+When more than one group is currently available to the verified-ID
 viewer, the private group-level report has an inline **Все доступные группы**
 (all available groups) button and one button for each currently available
 group. Selecting a button edits that same protected private report. No
-button/list is sent before password authentication and live membership
+button/list is sent before numeric-ID verification and live membership
 checks. A button can never grant access to a group that was not authorized
 when its menu was created, or to a group in which the viewer has lost
 administrator status. Each requested group is checked before reading,
@@ -151,11 +133,11 @@ misleading signal sum. Group switches never create a cross-group individual
 report.
 
 The menu is an opaque Redis session, bound to the selected viewer, current
-password verifier, the original private report message and the authorized
-groups. It expires at 5 minutes or after 20 refreshes, whichever comes first,
+ID-only configuration version and HMAC key, the original private report
+message and the authorized groups. It expires at 5 minutes or after 20 refreshes, whichever comes first,
 without extending TTL. The callback data is a random token and opaque group
-reference (under Telegram’s 64-byte limit), not a password or raw group ID.
-An expired/invalid menu requires a new complete password-bearing command.
+reference (under Telegram’s 64-byte limit), not a credential or raw group ID.
+An expired/invalid menu requires a new GINT command.
 A group callback, forwarded callback, different user/message or arbitrary
 group selection cannot read reports. At most ten configured groups and
 eleven buttons fit into six rows; report text is capped below Telegram’s
@@ -183,7 +165,7 @@ configuration, use OPTIONAL GINT_CONTEXT_SIGNALS_ACTIVATED_AT. In mapped
 configuration, use that group’s optional signals field in GINT_GROUP_NOTICES.
 It must not precede the group’s factual moderation notice or be in the future.
 Omitting the optional timestamp disables signal recording and reporting in
-that group without changing base GINT, password protection or moderation.
+that group without changing base GINT, ID-only access or moderation.
 
 - Only new original plain-text group message updates after both activation
   timestamps are examined. No direct/private messages, past history, edits,
@@ -211,7 +193,7 @@ that group without changing base GINT, password protection or moderation.
   participant digest and HMAC message/category reference only.
   No original text, matched phrase, link, username, raw participant ID,
   message ID or conversational history is stored or included in reports.
-- The existing password+verified-ID+current-admin gate applies before
+- The existing verified-ID+current-admin gate applies before
   reading either namespace. Reports contain aggregate category counts
   (or the same counts for a numeric participant ID the authorized requester
   already knows). No directory, rankings or raw event exports.
@@ -225,14 +207,10 @@ that group without changing base GINT, password protection or moderation.
 - A navigation session persists only pseudonymous viewer/message/group bindings,
   expiration and refresh count, in its separate 5-minute fixed-TTL key. No raw
   group IDs, user IDs, message IDs, passwords or reports are stored in that key.
-  The password-verifier binding invalidates old navigation on password rotation.
-- Five failed password verifications per allowlisted caller, across all
-  enrolled groups, lock reports for that caller until a fixed 15-minute
-  window expires. A successful verification before lockout clears the
-  counter. The separate atomic Redis auth key contains a pseudonymous
-  caller digest and failure count only, with a non-sliding 900-second TTL.
-  A rate-limiter error denies report access. Neither password nor verifier
-  is stored in this key or sent to Redis/Telegram by the bot.
+  The versioned HMAC binding invalidates sessions issued by the former
+  password mode or a changed viewer/group configuration; old keys expire
+  at their original TTL. Legacy failed-auth keys, if present, expire
+  automatically at their original 900-second TTL and are no longer read.
 - No retrospective API or import is used; joins before activation or not
   received as Telegram's service-message update remain unknown.
 - The report counts successful moderation actions as separate metrics,
