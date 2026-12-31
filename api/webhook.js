@@ -3,6 +3,8 @@ import { getCache, waitUntil } from "@vercel/functions";
 import gintModule from "../lib/gint.cjs";
 import ligaudioModule from "../lib/ligaudio.cjs";
 import picturesModule from "../lib/pictures.cjs";
+import astroSearchModule from "../lib/astro-search.cjs";
+import newYearModule from "../lib/newyear.cjs";
 import modState from "../lib/mod-state.cjs";
 const { createModerationStore, BotStateError } = modState;
 
@@ -529,13 +531,16 @@ export default async function handler(req, res) {
       "Или просто напиши в личку исполнителя и название, например: <code>Виктор Цой — Группа крови</code>\n\n" +
       "🎨 <b>Картинка</b>\n" +
       "<code>/AstroAI Pictures кот в шляпе</code>\n" +
-      "Генерирует через Google Flow; запасной вариант — бесплатный SANA.\n\n" +
+      "Нарисует картинку по описанию (бесплатный SANA, до 768×768).\n\n" +
       "🧮 <b>Калькулятор</b>\n" +
       "<code>/AstroAI Calculator (8-3)*4^2</code>\n" +
       "Решит пример и объяснит решение по шагам.\n\n" +
-      "📚 <b>Википедия</b>\n" +
-      "<code>/AstroAI Почему небо голубое?</code>\n" +
-      "Найдёт короткий ответ.\n\n" +
+      "🌐 <b>Поиск в интернете</b>\n" +
+      "<code>/AstroAI Search Егор Летов</code>\n" +
+      "Найду открытую информацию по всему интернету: люди, рэперы, страны, исторические события. Можно и просто спросить: <code>/AstroAI Почему небо голубое?</code>\n\n" +
+      "🎄 <b>Новый год</b>\n" +
+      "<code>/AstroAI New Year's Greetings</code>\n" +
+      "Покажет таймер до Нового года по Москве (МСК) и поздравит.\n\n" +
       "🛡️ <b>Группа и админы</b>\n" +
       "<code>/AstroAI admin</code>\n" +
       "Откроет настройки модерации группы.\n\n" +
@@ -546,75 +551,56 @@ export default async function handler(req, res) {
     );
   }
 
+  // ---------- /AstroAI Search <запрос> : поиск открытой информации в интернете ----------
+  function searchHelpText() {
+    return (
+      "🔎 <b>AstroAI Search</b> — поиск по интернету\n\n" +
+      "Напиши запрос после команды:\n" +
+      "<code>/AstroAI Search Егор Летов</code>\n" +
+      "<code>/AstroAI Search Битва при Грюнвальде</code>\n" +
+      "<code>/AstroAI Search история России</code>\n\n" +
+      "Можно и без слова Search: <code>/AstroAI Почему небо голубое?</code>\n\n" +
+      "Ищу в поисковой выдаче (DuckDuckGo, Mojeek, Bing), Википедии и мгновенных ответах DuckDuckGo."
+    );
+  }
+
   async function handleAstro(text) {
     const m = text.match(/^\/astroai(?:\s+([\s\S]+))?$/i);
     if (!m) return null;
-    const query = m[1] ? m[1].trim() : "";
+    const raw = (m[1] ? m[1].trim() : "").replace(/[’‘`´]/g, "'");
     // /AstroAI start (или help/помощь) — поздороваться и рассказать о функциях
-    if (/^(start|старт|help|помощь|справка|команды|menu|меню)$/i.test(query)) {
+    if (/^(start|старт|help|помощь|справка|команды|menu|меню)$/i.test(raw)) {
       await tgSend({ text: astroWelcomeText() });
       return { ok: true };
     }
+    // /AstroAI New Year's Greetings — таймер до Нового года по МСК и поздравление
+    if (/^new\s*years?(?:'s)?(?:\s*greetings?)?$/i.test(raw) ||
+        /^(с\s+новым\s+годом|новый\s+год|новогодн(?:ее|ие)\s+поздравление)$/i.test(raw)) {
+      await tgSend({ text: newYearModule.buildNewYearGreeting(), link_preview_options: { is_disabled: true } });
+      return { ok: true };
+    }
+    // /AstroAI Search <запрос> или просто /AstroAI <запрос> — поиск в интернете
+    const sm = raw.match(/^(?:search|поиск|найди|искать)(?:\s+([\s\S]+))?$/i);
+    const query = sm ? (sm[1] || "").trim() : raw;
     if (!query) {
-      await tgSend({ text: "Напиши вопрос после команды.\nПример: <code>/AstroAI Почему небо голубое?</code>\n<code>/AstroAI help</code> — список команд." });
+      await tgSend({ text: searchHelpText() });
       return { ok: true };
     }
 
     try {
-      // Поиск по Википедии
-      const enc = encodeURIComponent(query);
-      const searchRes = await fetch(
-        "https://ru.wikipedia.org/w/api.php?action=query&list=search&srsearch=" + enc +
-        "&srlimit=3&format=json&origin=*&utf8=1",
-        { headers: { "User-Agent": "AstroAIBot/1.0 (Telegram)" } }
-      );
-      const searchJson = await searchRes.json();
-      const hits = searchJson && searchJson.query && searchJson.query.search ? searchJson.query.search : [];
-      if (!hits.length) {
-        await tgSend({ text: "Ничего не нашёл по запросу: " + escapeHtml(query) + ".\nПопробуй другую формулировку." });
+      const data = await astroSearchModule.searchInternet(query);
+      const hasAnything = (data.wiki && (data.wiki.extract || data.wiki.title)) ||
+        data.results.length > 0 ||
+        (data.ddg && (data.ddg.abstract || data.ddg.heading));
+      if (!hasAnything) {
+        await tgSend({ text: "Ничего не нашёл по запросу: <b>" + escapeHtml(astroSearchModule.clip(query, 120)) + "</b>.\nПопробуй другую формулировку." });
         return { ok: true };
       }
-
-      const topTitle = hits[0].title;
-      const extractRes = await fetch(
-        "https://ru.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=" +
-        encodeURIComponent(topTitle) + "&format=json&origin=*&utf8=1&exintro=1&exlimit=1",
-        { headers: { "User-Agent": "AstroAIBot/1.0 (Telegram)" } }
-      );
-      const extractJson = await extractRes.json();
-      const pages = extractJson && extractJson.query && extractJson.query.pages ? extractJson.query.pages : {};
-      let extract = "";
-      for (const k in pages) { if (pages[k] && pages[k].extract) { extract = pages[k].extract; break; } }
-
-      // Короткий ответ, но не обрываем на полуслове — по предложениям
-      const wikiLink = "https://ru.wikipedia.org/wiki/" + encodeURIComponent(topTitle.replace(/ /g, "_"));
-      let answer = "<b>" + escapeHtml(topTitle) + "</b>\n";
-      if (extract) {
-        const clean = extract.trim().replace(/\s+/g, " ");
-        // Разбиваем на предложения (сохраняя знаки препинания)
-        const sentences = clean.match(/[^.!?]+[.!?]+/g) || [clean];
-        let picked = "";
-        for (const s of sentences) {
-          const candidate = (picked ? picked + " " : "") + s.trim();
-          if (candidate.length <= 320) {
-            picked = candidate;
-          } else {
-            break;
-          }
-        }
-        if (!picked) {
-          // Очень длинное первое предложение — режем в его пределах по слову
-          picked = clean.slice(0, 300).replace(/\s+\S*$/, "");
-        }
-        answer += escapeHtml(picked);
-      } else {
-        answer += escapeHtml(wikiLink);
-      }
-
-      await tgSend({ text: answer });
+      const answer = astroSearchModule.formatSearchMessage(data);
+      await tgSend({ text: answer, link_preview_options: { is_disabled: true } });
       return { ok: true };
     } catch (e) {
-      const fallback = "Ошибка при поиске: " + String(e && e.message || e);
+      const fallback = "Ошибка при поиске: " + escapeHtml(String(e && e.message || e));
       await tgSend({ text: fallback }).catch(function () { return null; });
       return { ok: true };
     }
@@ -737,7 +723,18 @@ export default async function handler(req, res) {
       body: JSON.stringify({
         chat_id: chatId,
         user_id: userId,
-        permissions: { can_send_messages: true, can_send_media_messages: true, can_send_other_messages: true, can_add_web_page_previews: true }
+        permissions: {
+          can_send_messages: true,
+          can_send_audios: true,
+          can_send_documents: true,
+          can_send_photos: true,
+          can_send_videos: true,
+          can_send_video_notes: true,
+          can_send_voice_notes: true,
+          can_send_polls: true,
+          can_send_other_messages: true,
+          can_add_web_page_previews: true
+        }
       })
     }).catch(function () { return null; });
   }
