@@ -525,7 +525,7 @@ export default async function handler(req, res) {
       "Или просто напиши в личку исполнителя и название, например: <code>Виктор Цой — Группа крови</code>\n\n" +
       "🎨 <b>Картинка</b>\n" +
       "<code>/AstroAI Pictures кот в шляпе</code>\n" +
-      "Генерирует SD Turbo на моём компьютере, если он в сети; иначе — бесплатный SANA.\n\n" +
+      "Рисует бесплатный SANA (до 768×768).\n\n" +
       "🧮 <b>Калькулятор</b>\n" +
       "<code>/AstroAI Calculator (8-3)*4^2</code>\n" +
       "Решит пример и объяснит решение по шагам.\n\n" +
@@ -1248,13 +1248,11 @@ export default async function handler(req, res) {
       return;
     }
 
-    // /AstroAI Pictures — SD Turbo на компьютере, если он в сети (PC_IMAGE_URL),
-    // иначе бесплатный SANA. Ответ Telegram сразу, генерация — в waitUntil.
+    // /AstroAI Pictures — бесплатный SANA. Ответ Telegram сразу, генерация — в waitUntil.
     if (picturesModule.command(update.message, process.env.BOT_USERNAME || "AstroAI_1324bot")) {
       waitUntil(picturesModule.handleMedia(update.message, {
         send: tgSend, token: TELEGRAM_TOKEN,
-        botUsername: process.env.BOT_USERNAME || "AstroAI_1324bot",
-        pcUrl: (process.env.PC_IMAGE_URL || "").trim()
+        botUsername: process.env.BOT_USERNAME || "AstroAI_1324bot"
       }).catch(() => console.warn("Pictures delivery unavailable")));
       res.status(200).json({ ok: true });
       return;
