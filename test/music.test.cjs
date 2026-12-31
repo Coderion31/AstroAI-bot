@@ -25,7 +25,7 @@ function group(text, extra = {}) {
 }
 
 function fixture(overrides = {}) {
-  const calls = [], messages = [], pending = new Map();
+  const calls = [], messages = [], logs = [], pending = new Map();
   let nextId = 100;
   const music = createMusic({
     botToken: "987654:synthetic",
@@ -38,6 +38,7 @@ function fixture(overrides = {}) {
       set: async (key, value, options) => { assert.equal(options.ttl, 180); pending.set(key, value); },
       delete: async key => pending.delete(key)
     }),
+    logger: { warn: (...args) => logs.push(args) },
     fetchImpl: async (url, opts) => {
       calls.push([url, opts]);
       if (url.startsWith("https://data.labs.loc.gov/jukebox/audio/")) {
@@ -54,7 +55,7 @@ function fixture(overrides = {}) {
     env,
     ...overrides
   });
-  return { music, calls, messages, pending };
+  return { music, calls, messages, logs, pending };
 }
 
 test("natural Russian and English exact title/performer recognition", () => {
@@ -358,6 +359,26 @@ test("Audius miss is labeled approximate and API errors have no paid fallback", 
   await outage.music.handle(dm("/AstroAI Music Unknown Title"));
   assert.equal(count,1);
   assert.match(outage.messages[0].text,/временно недоступен/);
+  assert.match(outage.messages[0].text,/HTTP 429/);
+  assert.equal(outage.logs[0][1].reason,"http_error");
+});
+test("Audius empty and filtered results explain and log why no tracks were returned", async () => {
+  const empty = fixture({fetchImpl:async()=>Response.json({data:[]})});
+  await empty.music.handle(dm("/AstroAI Music audius: Synthetic Track"));
+  assert.match(empty.messages[0].text,/API вернул 0 треков/);
+  assert.equal(empty.logs[0][1].reason,"no_api_matches");
+
+  const filtered = fixture({fetchImpl:async()=>Response.json({
+    data:[audiusRow({is_stream_gated:true}),audiusRow({id:"Ab124",permalink:"/other/track"})]
+  })});
+  await filtered.music.handle(dm("/AstroAI Music audius: Synthetic Track"));
+  assert.match(filtered.messages[0].text,/API вернул 2 трек\(ов\), фильтр отклонил все/);
+  assert.match(filtered.messages[0].text,/недоступны\/не публичны: 1/);
+  assert.match(filtered.messages[0].text,/некорректные метаданные или ссылка: 1/);
+  assert.equal(filtered.logs[0][1].reason,"all_candidates_rejected");
+  assert.deepEqual(filtered.logs[0][1].rejected,{
+    not_public_or_streamable:1,invalid_metadata_or_link:1
+  });
 });
 test("Audius explicit source and combined genre search work; no media endpoints", async () => {
   const urls=[];
