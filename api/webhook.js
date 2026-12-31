@@ -2,6 +2,7 @@ import { getCache, waitUntil } from "@vercel/functions";
 import freeMedia from "../lib/free-media.cjs";
 import musicModule from "../lib/music.cjs";
 import gintModule from "../lib/gint.cjs";
+import { createModerationStore, BotStateError } from "../lib/mod-state.mjs";
 
 // ============================================================
 // /AstroAI Calculator: безопасный калькулятор с пошаговым решением
@@ -860,7 +861,7 @@ export default async function handler(req, res) {
       return { ok: true };
     }
     if (sub === "warn" && parts[1]) {
-      const userId = parts[1].replace(/[^0-9-]/g, "");
+      const userId = /^[1-9]\d{0,15}$/.test(parts[1]) && Number.isSafeInteger(Number(parts[1])) ? parts[1] : "";
       if (userId) {
         const us = modUserState(cs, userId);
         us.warn = 0;
@@ -871,7 +872,7 @@ export default async function handler(req, res) {
       }
     }
     if (sub === "unmute") {
-      const userId = (parts[1] || "").replace(/[^0-9-]/g, "");
+      const userId = /^[1-9]\d{0,15}$/.test(parts[1] || "") && Number.isSafeInteger(Number(parts[1])) ? parts[1] : "";
       if (!userId) {
         await tgSend({ text: "Укажи ID: <code>/AstroAI admin unmute ID</code>" }).catch(function () { return null; });
         return { ok: true };
@@ -886,7 +887,7 @@ export default async function handler(req, res) {
       return { ok: true };
     }
     if (sub === "unban") {
-      const userId = (parts[1] || "").replace(/[^0-9-]/g, "");
+      const userId = /^[1-9]\d{0,15}$/.test(parts[1] || "") && Number.isSafeInteger(Number(parts[1])) ? parts[1] : "";
       if (!userId) {
         await tgSend({ text: "Укажи ID: <code>/AstroAI admin unban ID</code>" }).catch(function () { return null; });
         return { ok: true };
@@ -905,7 +906,7 @@ export default async function handler(req, res) {
       return { ok: true };
     }
     if (sub === "pardon") {
-      const userId = (parts[1] || "").replace(/[^0-9-]/g, "");
+      const userId = /^[1-9]\d{0,15}$/.test(parts[1] || "") && Number.isSafeInteger(Number(parts[1])) ? parts[1] : "";
       if (!userId) {
         await tgSend({ text: "Укажи ID: <code>/AstroAI admin pardon ID</code>" }).catch(function () { return null; });
         return { ok: true };
@@ -1167,70 +1168,10 @@ export default async function handler(req, res) {
     return true;
   }
 
-  // ---------- Состояние через GitHub Contents API ----------
-  function b64enc(s) {
-    const bytes = new TextEncoder().encode(s);
-    let bin = "";
-    bytes.forEach(function (b) { bin += String.fromCharCode(b); });
-    return btoa(bin);
-  }
-  function b64dec(s) {
-    const bin = atob(s);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return new TextDecoder().decode(bytes);
-  }
-
-  const stateUrl = "https://api.github.com/repos/" +
-    (process.env.STATE_REPO || "Coderion31/AstroAI-bot-state") + "/contents/state.json";
-  const stateHeaders = { "User-Agent": "AstroAIBot" };
-  if (process.env.GITHUB_STATE_TOKEN) stateHeaders.Authorization = "Bearer " + process.env.GITHUB_STATE_TOKEN;
-  let stateSha;
-
-  class BotStateError extends Error {
-    constructor(operation, status) {
-      super("Cannot " + operation + " bot state" + (status ? ": HTTP " + status : ""));
-      this.status = status;
-    }
-  }
-
-  async function fetchState(operation, options) {
-    return fetch(stateUrl, { ...options, signal: AbortSignal.timeout(5000) }).catch(() => {
-      throw new BotStateError(operation);
-    });
-  }
-
-  async function stateRead() {
-    const response = await fetchState("read", { headers: stateHeaders });
-    if (response.status === 404) {
-      stateSha = undefined;
-      return {};
-    }
-    if (!response.ok) throw new BotStateError("read", response.status);
-    try {
-      const file = await response.json();
-      if (!file.sha) throw new BotStateError("read");
-      const data = JSON.parse(b64dec(file.content));
-      if (!data || typeof data !== "object" || Array.isArray(data)) throw new BotStateError("read");
-      stateSha = file.sha;
-      return data;
-    } catch {
-      throw new BotStateError("read");
-    }
-  }
-
-  async function stateWrite(obj) {
-    const response = await fetchState("save", {
-      method: "PUT",
-      headers: { ...stateHeaders, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        message: "Update bot state",
-        content: b64enc(JSON.stringify(obj)),
-        sha: stateSha
-      })
-    });
-    if (!response.ok) throw new BotStateError("save", response.status);
-  }
+  // Private, production-only moderation state; optimistic writes preserve concurrent changes.
+  const moderationStore = createModerationStore();
+  const stateRead = moderationStore.read;
+  const stateWrite = moderationStore.write;
 
   // ---------- /AstroAI Music ----------
   const music = musicModule.createMusic({
@@ -1281,7 +1222,7 @@ export default async function handler(req, res) {
       if (!(error instanceof BotStateError)) throw error;
       console.warn(error.message);
       await tgSend({
-        text: "Настройки модерации временно недоступны.",
+        text: error.status === 409 ? "Настройки изменились одновременно. Повтори команду." : "Настройки модерации временно недоступны.",
         message_thread_id: update.message.is_topic_message ? update.message.message_thread_id : undefined,
         reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true }
       });
