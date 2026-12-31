@@ -351,53 +351,6 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "GET") {
-    // Временная диагностика (по производному секрету sha256(TELEGRAM_TOKEN)[0..16]).
-    // ?diag=<key>&u=<url>&u=<url>... — проверка произвольных URL с Vercel.
-    let sp = null;
-    try { sp = new URL(req.url || "/", "https://x").searchParams; } catch {}
-    const diagKey = sp ? (sp.get("diag") || "") : "";
-    if (diagKey) {
-      const derivedShort = createHash("sha256").update(TELEGRAM_TOKEN).digest("hex").slice(0, 16);
-      if (diagKey !== derivedShort) { res.status(403).json({ ok: false }); return; }
-      const out = { ok: true };
-      const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
-      const probes = sp.getAll("u");
-      if (probes.length) {
-        out.probes = await Promise.all(probes.map(async (u) => {
-          try {
-            const r = await fetch(u, { headers: { "User-Agent": ua, Accept: "*/*", "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8" }, signal: AbortSignal.timeout(20000) });
-            const buf = Buffer.from(await r.arrayBuffer());
-            const ctype = r.headers.get("content-type") || "";
-            const isText = /text|json|html|xml/i.test(ctype) || (buf.length < 60000 && !/audio|octet|binary/i.test(ctype));
-            const t = isText ? buf.toString("utf8") : "";
-            return {
-              u: u.slice(0, 200), status: r.status, ctype, len: buf.length,
-              title: ((t.match(/<title>([^<]*)<\/title>/i) || [])[1] || "").slice(0, 100),
-              items: (t.match(/class="(?:item|down)"/g) || []).length,
-              downs: (t.match(/class="down"/g) || []).length,
-              itemDivs: (t.match(/<div class="item"/g) || []).length,
-              mp3: (t.match(/\.mp3/g) || []).length,
-              parsed: ligaudioModule.parseResults(t).length,
-              firstBlock: (() => { const i = t.indexOf('<div class="item"'); return i >= 0 ? t.slice(i, i + 1700).replace(/\s+/g, " ") : t.slice(t.indexOf('class="item"'), t.indexOf('class="item"') + 900).replace(/\s+/g, " "); })(),
-              text: t.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 160)
-            };
-          } catch (e) { return { u: u.slice(0, 200), err: String(e && e.message || e) }; }
-        }));
-      }
-      try {
-        const t0 = Date.now();
-        const best = await ligaudioModule.findBest("Виктор Цой — Группа крови").catch(e => { out.searchErr = String(e && e.message || e); return null; });
-        out.searchMs = Date.now() - t0;
-        out.best = best ? { title: best.title, artist: best.artist, duration: best.duration, score: best.score, host: (() => { try { return new URL(best.url).host; } catch { return best.url; } })() } : null;
-        if (best && best.url) {
-          const td = Date.now();
-          const buf = await ligaudioModule.downloadAudio(best.url).catch(e => { out.downloadErr = String(e && e.message || e); return null; });
-          if (buf) out.download = { len: buf.length, ms: Date.now() - td };
-        }
-      } catch (e) { out.error = String(e && e.message || e); }
-      res.status(200).json(out);
-      return;
-    }
     res.status(200).send("AstroAI Bot webhook is running.");
     return;
   }
@@ -1286,7 +1239,7 @@ export default async function handler(req, res) {
 
     // /AstroAI music [исполнитель — название] — до Википедии, иначе ушло бы в неё.
     const musicCmd = await ligaudioModule.handleCommand(update.message, {
-      token: TELEGRAM_TOKEN, send: tgSend, getPromptCache
+      token: TELEGRAM_TOKEN, send: tgSend, getPromptCache, waitUntil
     }).catch(() => false);
     if (musicCmd) {
       res.status(200).json({ ok: true });
@@ -1325,7 +1278,7 @@ export default async function handler(req, res) {
   // Ответ на вопрос «Название Трека?» — в группах и в личке (следующее сообщение
   // автора вопроса или реплай на сообщение бота).
   if (update.message && update.message.text &&
-      await ligaudioModule.handleReply(update.message, { token: TELEGRAM_TOKEN, send: tgSend, getPromptCache })
+      await ligaudioModule.handleReply(update.message, { token: TELEGRAM_TOKEN, send: tgSend, getPromptCache, waitUntil })
         .catch(() => false)) {
     return res.status(200).json({ ok: true });
   }
