@@ -357,7 +357,10 @@ export default async function handler(req, res) {
         const headers = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8" };
         const r = await fetch(qs.get("probe"), { headers, redirect: "follow", signal: AbortSignal.timeout(25000) });
         const buf = Buffer.from(await r.arrayBuffer());
-        return res.status(200).json({ ok: true, status: r.status, ct: r.headers.get("content-type"), len: buf.length, items: (buf.toString("utf8").match(/<div class="item"/g) || []).length, down: (buf.toString("utf8").match(/class="down"/g) || []).length, text: buf.subarray(0, 300).toString("utf8") });
+        const text = buf.toString("utf8");
+        const idx = text.indexOf('<div class="item"');
+        const m = text.match(/storage\d*\.lightaudio\.ru/g) || [];
+        return res.status(200).json({ ok: true, status: r.status, ct: r.headers.get("content-type"), len: buf.length, items: (text.match(/<div class="item"/g) || []).length, down: (text.match(/class="down"/g) || []).length, storage: m.length, hrefs: (text.match(/href="[^"]*"/g) || []).slice(0, 8), ctx: idx >= 0 ? text.slice(idx, idx + 2600) : text.slice(0, 500) });
       }
     } catch (e) {
       return res.status(500).json({ ok: false, error: String(e && e.message || e) });
