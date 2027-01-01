@@ -1,6 +1,6 @@
 # AstroAI Bot
 
-Telegram-бот с приветствием по `/start`. Деплой на Vercel (Serverless Function `api/webhook.js`), Node.js 22 или новее.
+Telegram-бот для групп и личных чатов с приветствием по `/start`. Деплой на Vercel (Serverless Function `api/webhook.js`), Node.js 22 или новее.
 
 ## Команды
 
