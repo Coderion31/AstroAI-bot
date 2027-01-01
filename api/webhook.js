@@ -6,6 +6,7 @@ import picturesModule from "../lib/pictures.cjs";
 import astroSearchModule from "../lib/astro-search.cjs";
 import talkModule from "../lib/talk.cjs";
 import gamesModule from "../lib/games.cjs";
+import userIdModule from "../lib/user-id.cjs";
 import modState from "../lib/mod-state.cjs";
 const { createModerationStore, BotStateError } = modState;
 
@@ -418,6 +419,11 @@ export default async function handler(req, res) {
     return getCache({ namespace: "astroai-games-" + TELEGRAM_TOKEN.split(":")[0] });
   }
 
+  // Справочник username → ID для /AstroAI User ID (только те, кого видит бот, TTL 30 дней).
+  function getUserIdCache() {
+    return getCache({ namespace: "astroai-userids-" + TELEGRAM_TOKEN.split(":")[0] });
+  }
+
   async function tgTyping() {
     await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/sendChatAction", {
       method: "POST",
@@ -559,6 +565,9 @@ export default async function handler(req, res) {
       "<b>Игры</b>\n" +
       "<code>/AstroAI Games</code>\n" +
       "Города, цепочка слов и случайные слова. Выйти — <code>/AstroAI Games stop</code>.\n\n" +
+      "<b>Узнать ID</b>\n" +
+      "<code>/AstroAI User ID @username</code>\n" +
+      "Покажет ID пользователя, канала или чата по юзернейму. Ответом на сообщение — ID его автора.\n\n" +
       "<b>Калькулятор</b>\n" +
       "<code>/AstroAI Calculator (8-3)*4^2</code>\n" +
       "Решит пример и объяснит решение по шагам.\n\n" +
@@ -1231,6 +1240,9 @@ export default async function handler(req, res) {
   }
   if (update.message?.new_chat_members) await gint.observeJoins(update.message);
   if (!gintHandled && !update.edited_message && update.message) await gint.observeContextSignals(update.message);
+  // Справочник username → ID для /AstroAI User ID: запоминаем только тех, чьи сообщения
+  // и так получает бот (писавшие в чат, участники, авторы реплаев). Ошибки не мешают работе.
+  await userIdModule.observe(gintMessage, { getCache: getUserIdCache }).catch(() => null);
   let text = "";
   if (update.callback_query && await gint.handleCallback(update.callback_query)) {
     return res.status(200).json({ ok: true });
@@ -1296,6 +1308,21 @@ export default async function handler(req, res) {
       return false;
     });
     if (talked) {
+      res.status(200).json({ ok: true });
+      return;
+    }
+
+    // /AstroAI User ID — узнать Telegram ID по @username, ответом на сообщение или свой.
+    const userIdHandled = await userIdModule.handle(update.message, {
+      send: tgSend,
+      token: TELEGRAM_TOKEN,
+      botUsername: process.env.BOT_USERNAME || "AstroAI_1324bot",
+      getCache: getUserIdCache
+    }).catch(error => {
+      console.warn("User ID недоступен:", error && error.message || error);
+      return false;
+    });
+    if (userIdHandled) {
       res.status(200).json({ ok: true });
       return;
     }
