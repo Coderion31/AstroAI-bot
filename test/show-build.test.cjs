@@ -97,6 +97,30 @@ test("show_build: чужая команда /AstroAI@ДругойБот show_bui
   });
 });
 
+test("show_build и music: анонимный админ (sender_chat = группа) получает ответ", async () => {
+  await withWebhook(async ({ state, run }) => {
+    state.admins = [];
+    const anon = {
+      from: { id: 1087968824, is_bot: true, first_name: "Group", username: "GroupAnonymousBot" },
+      sender_chat: { id: GROUP, type: "supergroup" }
+    };
+    await run(groupMsg("/AstroAI show_build", anon));
+    let sent = sentToTelegram(state);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].body.text, /Текущая сборка Vercel/);
+    assert.match(sent[0].body.text, /abc123def456/);
+    assert.deepEqual(sent[0].body.reply_parameters, { message_id: 5, allow_sending_without_reply: true });
+    assert.equal(state.telegram.filter(c => c.url.endsWith("/getChatAdministrators")).length, 0, "анонимному админу проверка прав не нужна");
+
+    await run(groupMsg("/AstroAI music", anon));
+    sent = sentToTelegram(state);
+    assert.equal(sent.length, 2, "music отвечает анонимному админу");
+    assert.match(sent[1].body.text, /Название Трека/);
+    assert.deepEqual(sent[1].body.reply_parameters, { message_id: 5, allow_sending_without_reply: true });
+    assert.equal(state.external.length, 0);
+  });
+});
+
 test("show_build: не-админ в группе — отказ, а в личке команда доступна", async () => {
   await withWebhook(async ({ state, run }) => {
     state.admins = [999];
