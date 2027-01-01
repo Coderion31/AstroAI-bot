@@ -4,6 +4,7 @@ import gintModule from "../lib/gint.cjs";
 import ligaudioModule from "../lib/ligaudio.cjs";
 import picturesModule from "../lib/pictures.cjs";
 import astroSearchModule from "../lib/astro-search.cjs";
+import talkModule from "../lib/talk.cjs";
 import modState from "../lib/mod-state.cjs";
 const { createModerationStore, BotStateError } = modState;
 
@@ -406,6 +407,20 @@ export default async function handler(req, res) {
     return getCache({ namespace: "astroai-ligaudio-prompts-" + TELEGRAM_TOKEN.split(":")[0] });
   }
 
+  // Кэш режима и контекста /AstroAI Talk (короткая память диалога, TTL 20 минут).
+  function getTalkCache() {
+    return getCache({ namespace: "astroai-talk-" + TELEGRAM_TOKEN.split(":")[0] });
+  }
+
+  async function tgTyping() {
+    await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/sendChatAction", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, action: "typing" }),
+      signal: AbortSignal.timeout(2000)
+    }).catch(() => null);
+  }
+
   const gint = gintModule.createGint({
     isChatAdmin,
     async deletePrivateCommand(userId, messageId) {
@@ -532,6 +547,9 @@ export default async function handler(req, res) {
       "<b>Поиск музыки</b>\n" +
       "<code>/AstroAI music</code> — в личке или группе: спрошу название трека и пришлю mp3\n" +
       "Или просто напиши в личку исполнителя и название, например: <code>Виктор Цой — Группа крови</code>\n\n" +
+      "<b>Разговор с ИИ</b>\n" +
+      "<code>/AstroAI Talk Привет! Как дела?</code>\n" +
+      "Живой разговор: отвечу как собеседник, запомню контекст и помогу делом. Выйти — <code>/AstroAI Talk stop</code>.\n\n" +
       "<b>Калькулятор</b>\n" +
       "<code>/AstroAI Calculator (8-3)*4^2</code>\n" +
       "Решит пример и объяснит решение по шагам.\n\n" +
@@ -1225,6 +1243,24 @@ export default async function handler(req, res) {
       return true;
     });
     if (adminCmd) {
+      res.status(200).json({ ok: true });
+      return;
+    }
+
+    // /AstroAI Talk — разговор с ИИ-собеседником (ответ в waitUntil, чтобы Telegram не ждал).
+    const talked = await talkModule.handle(update.message, {
+      send: tgSend,
+      typing: tgTyping,
+      getCache: getTalkCache,
+      token: TELEGRAM_TOKEN,
+      botUsername: process.env.BOT_USERNAME || "AstroAI_1324bot",
+      config: talkModule.configFromEnv(process.env),
+      defer: promise => waitUntil(promise)
+    }).catch(error => {
+      console.warn("Talk недоступен:", error && error.message || error);
+      return false;
+    });
+    if (talked) {
       res.status(200).json({ ok: true });
       return;
     }
