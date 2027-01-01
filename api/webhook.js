@@ -582,7 +582,7 @@ export default async function handler(req, res) {
       "Найдёт короткий ответ.\n\n" +
       "🎟️ <b>Запись на Госрасстрел</b>\n" +
       "<code>/AstroAI Запись на Госрасстрел</code>\n" +
-      "Шуточный сатирический талон с сайта gosrasstrel-test.web.app (не госуслуга).\n\n" +
+      "Пошаговая запись и талон.\n\n" +
       "🛡️ <b>Группа и админы</b>\n" +
       "<code>/AstroAI admin</code>\n" +
       "Откроет настройки модерации группы.\n\n" +
