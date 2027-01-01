@@ -2,7 +2,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const games = require("../lib/games.cjs");
-const { CITIES, WORDS } = require("../lib/games-data.cjs");
+const CITIES = require("../data/cities.json");
+const WORDS = require("../data/words.json");
 
 let seq = 810000;
 function peer(type = "private") {
@@ -98,6 +99,15 @@ test("parseRandomCount и nextLetter: границы и правило посл�
 test("справочники: города и слова покрывают буквы для игры, дублей нет", () => {
   assert.ok(CITIES.length >= 100);
   assert.ok(WORDS.length >= 200);
+  for (const [label, entries, pattern] of [
+    ["город", CITIES, /^[А-ЯЁа-яё]+(?:[ -][А-ЯЁа-яё]+)*$/u],
+    ["слово", WORDS, /^[А-ЯЁа-яё-]+$/u]
+  ]) {
+    entries.forEach((entry, index) => {
+      assert.equal(typeof entry, "string", `${label} ${index + 1} — строка`);
+      assert.match(entry, pattern, `${label} ${index + 1} содержит только допустимые символы`);
+    });
+  }
   const cityKeys = new Set(CITIES.map(c => games.norm(c)));
   assert.equal(cityKeys.size, CITIES.length, "города без дублей");
   const wordKeys = new Set(WORDS.map(w => games.norm(w)));
