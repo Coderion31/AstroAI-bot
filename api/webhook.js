@@ -565,7 +565,7 @@ export default async function handler(req, res) {
       "<code>/AstroAI Games</code>\n" +
       "Города, цепочка слов и случайные слова. Выйти — <code>/AstroAI Games stop</code>.\n\n" +
       "🆔 <b>Узнать ID</b>\n" +
-      "<code>/AstroAI User ID @username</code>\n" +
+      "<code>/AstroAI User ID</code>\n" +
       "Покажет ID пользователя, канала или чата по юзернейму. Ответом на сообщение — ID его автора.\n\n" +
       "🧮 <b>Калькулятор</b>\n" +
       "<code>/AstroAI Calculator (8-3)*4^2</code>\n" +
@@ -804,9 +804,16 @@ export default async function handler(req, res) {
   }
 
   async function handleAdminCommand(message) {
-    const msgText = message && message.text ? String(message.text) : "";
-    const m = msgText.match(/^\/astroai\s+admin(?:\s+([\s\S]+))?$/i);
-    const showBuild = /^\/astroai\s+show_build\s*$/i.test(msgText);
+    const msgText = message && message.text ? String(message.text).trim() : "";
+    // Стандартная форма команд: /AstroAI admin ... и /AstroAI show_build,
+    // в группах Telegram добавляет имя бота: /AstroAI@ИмяБота show_build.
+    const addressed = msgText.match(/^\/astroai(?:@([a-z0-9_]+))?(?:\s+([\s\S]+))?$/i);
+    if (!addressed) return null;
+    const botUsername = process.env.BOT_USERNAME || "AstroAI_1324bot";
+    if (addressed[1] && addressed[1].toLowerCase() !== String(botUsername).toLowerCase()) return null;
+    const commandText = (addressed[2] || "").trim();
+    const m = commandText.match(/^admin(?:\s+([\s\S]+))?$/i);
+    const showBuild = /^show_build\s*$/i.test(commandText);
     if (!m && !showBuild) return null;
     const rest = m ? (m[1] || "").trim() : "";
     const chat = message.chat || {};
