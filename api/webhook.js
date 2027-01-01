@@ -5,6 +5,7 @@ import ligaudioModule from "../lib/ligaudio.cjs";
 import picturesModule from "../lib/pictures.cjs";
 import astroSearchModule from "../lib/astro-search.cjs";
 import talkModule from "../lib/talk.cjs";
+import gamesModule from "../lib/games.cjs";
 import modState from "../lib/mod-state.cjs";
 const { createModerationStore, BotStateError } = modState;
 
@@ -412,6 +413,11 @@ export default async function handler(req, res) {
     return getCache({ namespace: "astroai-talk-" + TELEGRAM_TOKEN.split(":")[0] });
   }
 
+  // Кэш активных игр /AstroAI Games (сессии «городов» и «цепочки слов», TTL 30 минут).
+  function getGamesCache() {
+    return getCache({ namespace: "astroai-games-" + TELEGRAM_TOKEN.split(":")[0] });
+  }
+
   async function tgTyping() {
     await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/sendChatAction", {
       method: "POST",
@@ -550,6 +556,9 @@ export default async function handler(req, res) {
       "<b>Разговор с ИИ</b>\n" +
       "<code>/AstroAI Talk Привет! Как дела?</code>\n" +
       "Живой разговор: отвечу как собеседник, запомню контекст и помогу делом. Выйти — <code>/AstroAI Talk stop</code>.\n\n" +
+      "<b>Игры</b>\n" +
+      "<code>/AstroAI Games</code>\n" +
+      "Города, цепочка слов и случайные слова. Выйти — <code>/AstroAI Games stop</code>.\n\n" +
       "<b>Калькулятор</b>\n" +
       "<code>/AstroAI Calculator (8-3)*4^2</code>\n" +
       "Решит пример и объяснит решение по шагам.\n\n" +
@@ -1252,6 +1261,23 @@ export default async function handler(req, res) {
       return true;
     });
     if (adminCmd) {
+      res.status(200).json({ ok: true });
+      return;
+    }
+
+    // /AstroAI Games — игры (города, цепочка слов, случайные слова) и ходы в активной игре.
+    // Обрабатывается раньше Talk, чтобы ход в игре не ушёл в ИИ-собеседника.
+    const gamesHandled = await gamesModule.handle(update.message, {
+      send: tgSend,
+      token: TELEGRAM_TOKEN,
+      botUsername: process.env.BOT_USERNAME || "AstroAI_1324bot",
+      getCache: getGamesCache,
+      stopTalk: message => talkModule.stopForMessage(message, { getCache: getTalkCache })
+    }).catch(error => {
+      console.warn("Games недоступны:", error && error.message || error);
+      return false;
+    });
+    if (gamesHandled) {
       res.status(200).json({ ok: true });
       return;
     }
