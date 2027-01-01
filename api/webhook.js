@@ -834,6 +834,11 @@ export default async function handler(req, res) {
         const value = String(process.env[name] || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, maxLength);
         return escapeHtml(value || "не указано");
       };
+      // Дата и время ответа на команду в конце сообщения — по Москве (UTC+3, без перевода часов).
+      const mskNow = new Date(Date.now() + 3 * 3600 * 1000);
+      const pad2 = n => String(n).padStart(2, "0");
+      const sentAt = pad2(mskNow.getUTCDate()) + "." + pad2(mskNow.getUTCMonth() + 1) + "." + mskNow.getUTCFullYear() + ", " +
+        pad2(mskNow.getUTCHours()) + ":" + pad2(mskNow.getUTCMinutes()) + ":" + pad2(mskNow.getUTCSeconds()) + " (МСК)";
       await tgSend({
         text: "🏗️ <b>Текущая сборка Vercel</b>\n" +
           "Окружение: <code>" + buildValue("VERCEL_ENV") + "</code>\n" +
@@ -844,7 +849,8 @@ export default async function handler(req, res) {
           "Автор: <code>" + buildValue("VERCEL_GIT_COMMIT_AUTHOR_NAME") + "</code>\n" +
           "Сообщение: <code>" + buildValue("VERCEL_GIT_COMMIT_MESSAGE", 300) + "</code>\n" +
           "Регион: <code>" + buildValue("VERCEL_REGION") + "</code>\n" +
-          "Deployment ID: <code>" + buildValue("VERCEL_DEPLOYMENT_ID") + "</code>"
+          "Deployment ID: <code>" + buildValue("VERCEL_DEPLOYMENT_ID") + "</code>\n" +
+          "🕒 <b>Дата и время ответа:</b> <code>" + sentAt + "</code>"
       }).catch(function () { return null; });
       return { ok: true };
     }

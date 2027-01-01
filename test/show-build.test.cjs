@@ -63,17 +63,26 @@ function sentToTelegram(state) {
 
 test("show_build: админ получает сведения о сборке в обычной форме и в форме /AstroAI@Бот", async () => {
   await withWebhook(async ({ state, run }) => {
+    const before = Date.now();
     await run(groupMsg("/AstroAI show_build"));
+    const after = Date.now();
     let sent = sentToTelegram(state);
     assert.equal(sent.length, 1);
     assert.match(sent[0].body.text, /Текущая сборка Vercel/);
     assert.match(sent[0].body.text, /Add build info &lt;safe&gt;/);
+    // В конце ответа — дата и время отправки по Москве.
+    const tail = sent[0].body.text.split("\n").at(-1);
+    const m = tail.match(/^🕒 <b>Дата и время ответа:<\/b> <code>(\d{2})\.(\d{2})\.(\d{4}), (\d{2}):(\d{2}):(\d{2}) \(МСК\)<\/code>$/);
+    assert.ok(m, "строка даты и времени в конце: " + tail);
+    const mskStamp = Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4]) - 3, Number(m[5]), Number(m[6]));
+    assert.ok(mskStamp >= before - 3000 && mskStamp <= after + 3000, "время соответствует моменту ответа (МСК)");
 
     await run(groupMsg("/AstroAI@AstroAI_1324bot show_build", { from: { id: 222, first_name: "Админ" } }));
     sent = sentToTelegram(state);
     assert.equal(sent.length, 2, "стандартная для групп форма с @ИмяБота принята");
     assert.match(sent[1].body.text, /Текущая сборка Vercel/);
     assert.match(sent[1].body.text, /abc123def456/);
+    assert.match(sent[1].body.text.split("\n").at(-1), /^🕒 <b>Дата и время ответа:<\/b> <code>\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}:\d{2} \(МСК\)<\/code>$/);
     assert.equal(state.external.length, 0);
   });
 });
