@@ -38,9 +38,19 @@ function fixture(options = {}) {
   const messages = [];
   const calls = [];
   const tasks = [];
+  let replyBuffer = null;
   const fetcher = async (url, opts) => {
     calls.push({ url, opts, body: opts.body ? JSON.parse(opts.body) : null });
     if (typeof options.reply === "function") return options.reply(url, opts, calls.length);
+    if (options.reply && typeof options.reply.clone === "function") {
+      if (!replyBuffer) replyBuffer = options.reply.arrayBuffer();
+      const buffer = await replyBuffer;
+      return new Response(buffer, {
+        status: options.reply.status,
+        statusText: options.reply.statusText,
+        headers: options.reply.headers
+      });
+    }
     return options.reply || okReply("Привет! Чем помочь?");
   };
   const ctx = {
@@ -92,7 +102,7 @@ test("личка: /AstroAI Talk с вопросом отвечает, форма
   assert.equal(call.opts.redirect, "error");
   assert.equal(call.opts.headers.Authorization, "Bearer test-key");
   assert.equal(call.opts.headers["Content-Type"], "application/json");
-  assert.equal(call.body.model, "deepseek-v4.1-flash-1017:omicron");
+  assert.equal(call.body.model, "gpt-6-luna:delta");
   assert.equal(call.body.private, undefined);
   assert.equal(call.body.referrer, undefined);
   assert.equal(call.body.messages[0].role, "system");
@@ -267,7 +277,7 @@ test("лимит ИИ-сервиса: сообщение с паузой, без
   assert.equal(talk.retrySeconds("999999"), 300);
 });
 
-test("ошибки ИИ-сервиса: вежливый отказ без утечки тела ответа и без повторов", async () => {
+test("ошибки ИИ-сервиса: перебор всех моделей и вежливый отказ без утечки тела ответа", async () => {
   const bad = [
     new Response("PRIVATE_TEST".repeat(200), { status: 500 }),
     new Response("not json PRIVATE_TEST", { headers: { "content-type": "application/json" } }),
@@ -279,7 +289,8 @@ test("ошибки ИИ-сервиса: вежливый отказ без ут�
     const f = fixture({ reply });
     const p = peer();
     assert.equal(await f.run(msg(p, "/AstroAI Talk привет")), true);
-    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls.length, talk.MODELS.length, "при ошибке пробуются все модели");
+    assert.deepEqual(f.calls.map(call => call.body.model), talk.MODELS);
     const text = f.messages.at(-1).text;
     assert.match(text, /Не смог получить ответ/);
     assert.ok(!text.includes("PRIVATE_TEST"));
@@ -287,7 +298,7 @@ test("ошибки ИИ-сервиса: вежливый отказ без ут�
 
   const net = fixture({ reply: () => { throw new Error("PRIVATE_TEST"); } });
   assert.equal(await net.run(msg(peer(), "/AstroAI Talk привет")), true);
-  assert.equal(net.calls.length, 1);
+  assert.equal(net.calls.length, talk.MODELS.length);
   assert.match(net.messages.at(-1).text, /Не смог получить ответ/);
   assert.ok(!net.messages.at(-1).text.includes("PRIVATE_TEST"));
 });
@@ -334,6 +345,78 @@ test("если Telegram не принял HTML, ответ уходит прос
   assert.match(sent[0].text, /<pre>/);
   assert.equal(sent[1].parse_mode, undefined);
   assert.ok(sent[1].text.includes("print(1 < 2)"));
+});
+
+test("все модели Nixory из конфигурации подключены и доступны для fallback", () => {
+  assert.deepEqual(talk.MODELS, [
+    "deepseek-v4.1-flash-1017:omicron",
+    "glm-5.3-flash:omicron",
+    "glm-5.3-flash:pi",
+    "claude-haiku-5-5:beta",
+    "gemini-3.8-flash:beta",
+    "deepseek-v4.1-flash-1214",
+    "claude-haiku-5-5:delta",
+    "gpt-6-luna:delta",
+    "deepseek-v4.1-flash:delta",
+    "deepseek-v4.1-flash-1214:delta"
+  ]);
+  assert.equal(talk.MODEL_CATALOG.length, 10);
+  assert.deepEqual(talk.configFromEnv({}).models, talk.MODELS);
+  for (const id of talk.MODELS) assert.ok(talk.MODEL_CATALOG.some(item => item.id === id));
+});
+
+test("автовыбор модели по типу запроса: разговор, код, расчёты, творчество, документы", () => {
+  const pick = text => talk.selectModel([{ role: "user", content: text }]);
+  assert.equal(pick("Привет! Как дела?"), "deepseek-v4.1-flash-1017:omicron");
+  assert.equal(pick("Напиши калькулятор на Python"), "gpt-6-luna:delta");
+  assert.equal(pick("Исправь ошибку в JavaScript коде"), "gpt-6-luna:delta");
+  assert.equal(pick("Посчитай уравнение и объясни формулу"), "claude-haiku-5-5:delta");
+  assert.equal(pick("Придумай поздравление в стихах"), "gemini-3.8-flash:beta");
+  assert.equal(pick("Сделай конспект и пошаговый план документа"), "glm-5.3-flash:omicron");
+  assert.equal(pick("Привет"), "deepseek-v4.1-flash-1017:omicron");
+
+  // Короткая реплика продолжает тему предыдущего запроса.
+  assert.equal(talk.selectModel([
+    { role: "user", content: "Напиши калькулятор на Python" },
+    { role: "assistant", content: "Вот код..." },
+    { role: "user", content: "а пример?" }
+  ]), "gpt-6-luna:delta");
+
+  const candidates = talk.modelCandidates([{ role: "user", content: "Привет" }], { model: talk.DEFAULT_MODEL });
+  assert.deepEqual(candidates, talk.MODELS);
+});
+
+test("fallback: если первая модель не работает, отвечает следующая", async () => {
+  const seen = [];
+  const f = fixture({
+    reply: async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      seen.push(body.model);
+      if (seen.length === 1) return new Response("PRIVATE_TEST", { status: 500 });
+      return okReply("Ответ резервной модели");
+    }
+  });
+  await f.run(msg(peer(), "/AstroAI Talk привет"));
+  assert.deepEqual(seen, ["deepseek-v4.1-flash-1017:omicron", "glm-5.3-flash:omicron"]);
+  assert.equal(f.messages.at(-1).text, "Ответ резервной модели");
+});
+
+test("fallback: TALK_MODEL остаётся основной моделью, но при сбое пробуются остальные", async () => {
+  const seen = [];
+  const cfg = talk.configFromEnv({ TALK_API_KEY: "secret-key", TALK_MODEL: "my-model" });
+  const f = fixture({
+    reply: async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      seen.push(body.model);
+      if (seen.length === 1) return new Response("PRIVATE_TEST", { status: 502 });
+      return okReply("Резерв после my-model");
+    }
+  });
+  f.ctx.config = cfg;
+  await f.run(msg(peer(), "/AstroAI Talk привет"));
+  assert.equal(seen[0], "my-model");
+  assert.equal(seen[1], "deepseek-v4.1-flash-1017:omicron");
+  assert.equal(f.messages.at(-1).text, "Резерв после my-model");
 });
 
 test("configFromEnv: по умолчанию Nixory, ключ и модель из env, небезопасный URL отбрасывается", async () => {
