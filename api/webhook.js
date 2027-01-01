@@ -575,8 +575,7 @@ export default async function handler(req, res) {
       "Найдёт короткий ответ.\n\n" +
       "🛡️ <b>Группа и админы</b>\n" +
       "<code>/AstroAI admin</code>\n" +
-      "Откроет настройки модерации группы.\n" +
-      "<code>/AstroAI show_build</code> — сведения о текущем развёртывании (для админов группы).\n\n" +
+      "Откроет настройки модерации группы.\n\n" +
       "<code>/forward_info</code>\n" +
       "Покажет ID этого чата для FORWARD_TO_CHAT_ID (только для админов группы).\n\n" +
       "<code>/start</code> — показать это сообщение ещё раз"

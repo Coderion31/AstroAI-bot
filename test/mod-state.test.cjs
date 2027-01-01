@@ -111,7 +111,7 @@ test('real webhook: admin lists migrated state, persists changes and rejects non
     await run('/AstroAI help');
     assert.equal(sent.length,beforeHelp+1);
     assert.match(sent.at(-1).text,/\/AstroAI admin/);
-    assert.match(sent.at(-1).text,/\/AstroAI show_build/, 'справка показывает включённую команду');
+    assert.doesNotMatch(sent.at(-1).text,/show_build/, 'приветствие не показывает скрытую команду show_build');
     const beforeShow=sent.length;
     await run('/AstroAI show_build');
     assert.equal(sent.length,beforeShow+1, 'show_build отвечает администратору');
