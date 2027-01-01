@@ -102,7 +102,7 @@ test("личка: /AstroAI Talk с вопросом отвечает, форма
   assert.equal(call.opts.redirect, "error");
   assert.equal(call.opts.headers.Authorization, "Bearer test-key");
   assert.equal(call.opts.headers["Content-Type"], "application/json");
-  assert.equal(call.body.model, "gpt-6-luna:delta");
+  assert.equal(call.body.model, "deepseek-v4.1-flash-1214:delta");
   assert.equal(call.body.private, undefined);
   assert.equal(call.body.referrer, undefined);
   assert.equal(call.body.messages[0].role, "system");
@@ -347,20 +347,19 @@ test("если Telegram не принял HTML, ответ уходит прос
   assert.ok(sent[1].text.includes("print(1 < 2)"));
 });
 
-test("все модели Nixory из конфигурации подключены и доступны для fallback", () => {
+test("активные модели Nixory подключены; GPT-6 Luna и Claude Haiku отключены", () => {
   assert.deepEqual(talk.MODELS, [
     "deepseek-v4.1-flash-1017:omicron",
     "glm-5.3-flash:omicron",
     "glm-5.3-flash:pi",
-    "claude-haiku-5-5:beta",
     "gemini-3.8-flash:beta",
     "deepseek-v4.1-flash-1214",
-    "claude-haiku-5-5:delta",
-    "gpt-6-luna:delta",
     "deepseek-v4.1-flash:delta",
     "deepseek-v4.1-flash-1214:delta"
   ]);
-  assert.equal(talk.MODEL_CATALOG.length, 10);
+  assert.equal(talk.MODEL_CATALOG.length, 7);
+  assert.ok(!talk.MODELS.includes("gpt-6-luna:delta"));
+  assert.ok(!talk.MODELS.some(id => id.startsWith("claude-haiku")));
   assert.deepEqual(talk.configFromEnv({}).models, talk.MODELS);
   for (const id of talk.MODELS) assert.ok(talk.MODEL_CATALOG.some(item => item.id === id));
 });
@@ -368,9 +367,9 @@ test("все модели Nixory из конфигурации подключе�
 test("автовыбор модели по типу запроса: разговор, код, расчёты, творчество, документы", () => {
   const pick = text => talk.selectModel([{ role: "user", content: text }]);
   assert.equal(pick("Привет! Как дела?"), "deepseek-v4.1-flash-1017:omicron");
-  assert.equal(pick("Напиши калькулятор на Python"), "gpt-6-luna:delta");
-  assert.equal(pick("Исправь ошибку в JavaScript коде"), "gpt-6-luna:delta");
-  assert.equal(pick("Посчитай уравнение и объясни формулу"), "claude-haiku-5-5:delta");
+  assert.equal(pick("Напиши калькулятор на Python"), "deepseek-v4.1-flash-1214:delta");
+  assert.equal(pick("Исправь ошибку в JavaScript коде"), "deepseek-v4.1-flash-1214:delta");
+  assert.equal(pick("Посчитай уравнение и объясни формулу"), "deepseek-v4.1-flash:delta");
   assert.equal(pick("Придумай поздравление в стихах"), "gemini-3.8-flash:beta");
   assert.equal(pick("Сделай конспект и пошаговый план документа"), "glm-5.3-flash:omicron");
   assert.equal(pick("Привет"), "deepseek-v4.1-flash-1017:omicron");
@@ -380,7 +379,7 @@ test("автовыбор модели по типу запроса: разгов
     { role: "user", content: "Напиши калькулятор на Python" },
     { role: "assistant", content: "Вот код..." },
     { role: "user", content: "а пример?" }
-  ]), "gpt-6-luna:delta");
+  ]), "deepseek-v4.1-flash-1214:delta");
 
   const candidates = talk.modelCandidates([{ role: "user", content: "Привет" }], { model: talk.DEFAULT_MODEL });
   assert.deepEqual(candidates, talk.MODELS);
