@@ -817,18 +817,13 @@ export default async function handler(req, res) {
     const rest = m ? (m[1] || "").trim() : "";
     const chat = message.chat || {};
     const from = message.from || {};
-    // Только группы и админы
-    if (chat.type === "private") {
-      await tgSend({ text: "Эта команда работает только в группах и доступна их администраторам." }).catch(function () { return null; });
-      return { ok: true };
-    }
-    const chatId = String(chat.id);
-    if (!(await isChatAdmin(chatId, from.id))) {
-      await tgSend({ text: "⛔ Эта команда только для админов группы." }).catch(function () { return null; });
-      return { ok: true };
-    }
 
     if (showBuild) {
+      // В личке show_build доступна без проверки админа группы; в группе — только админам.
+      if (chat.type !== "private" && !(await isChatAdmin(String(chat.id), from.id))) {
+        await tgSend({ text: "⛔ Эта команда только для админов группы." }).catch(function () { return null; });
+        return { ok: true };
+      }
       const buildValue = (name, maxLength = 200) => {
         const value = String(process.env[name] || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, maxLength);
         return escapeHtml(value || "не указано");
@@ -851,6 +846,17 @@ export default async function handler(req, res) {
           "Deployment ID: <code>" + buildValue("VERCEL_DEPLOYMENT_ID") + "</code>\n" +
           "🕒 <b>Дата и время ответа:</b> <code>" + sentAt + "</code>"
       }).catch(function () { return null; });
+      return { ok: true };
+    }
+
+    // Остальные админ-команды — только в группах и только их администраторам
+    if (chat.type === "private") {
+      await tgSend({ text: "Эта команда работает только в группах и доступна их администраторам." }).catch(function () { return null; });
+      return { ok: true };
+    }
+    const chatId = String(chat.id);
+    if (!(await isChatAdmin(chatId, from.id))) {
+      await tgSend({ text: "⛔ Эта команда только для админов группы." }).catch(function () { return null; });
       return { ok: true };
     }
 

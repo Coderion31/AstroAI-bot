@@ -97,7 +97,7 @@ test("show_build: чужая команда /AstroAI@ДругойБот show_bui
   });
 });
 
-test("show_build: не-админ и личка — отказы для обеих форм", async () => {
+test("show_build: не-админ в группе — отказ, а в личке команда доступна", async () => {
   await withWebhook(async ({ state, run }) => {
     state.admins = [999];
     await run(groupMsg("/AstroAI show_build", { from: { id: 111, first_name: "Юзер" } }));
@@ -111,12 +111,21 @@ test("show_build: не-админ и личка — отказы для обеи
     assert.equal(sent.length, 2);
     assert.match(sent[1].body.text, /только для админов группы/);
     assert.doesNotMatch(sent[1].body.text, /Текущая сборка Vercel/);
+    const adminCallsBeforePrivate = state.telegram.filter(c => c.url.endsWith("/getChatAdministrators")).length;
 
-    await run({ chat: { id: 555, type: "private" }, from: { id: 222, first_name: "Админ" }, message_id: 6, text: "/AstroAI@AstroAI_1324bot show_build" });
+    await run({ chat: { id: 555, type: "private" }, from: { id: 111, first_name: "Юзер" }, message_id: 6, text: "/AstroAI show_build" });
     sent = sentToTelegram(state);
-    assert.equal(sent.length, 3);
-    assert.match(sent[2].body.text, /работает только в группах и доступна их администраторам/);
-    assert.doesNotMatch(sent[2].body.text, /Текущая сборка Vercel/);
+    assert.equal(sent.length, 3, "show_build отвечает в личке обычному пользователю");
+    assert.match(sent[2].body.text, /Текущая сборка Vercel/);
+    assert.match(sent[2].body.text, /abc123def456/);
+    assert.match(sent[2].body.text.split("\n").at(-1), /^🕒 <b>Дата и время ответа:<\/b> <code>\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}:\d{2} \(МСК\)<\/code>$/);
+    assert.equal(state.telegram.filter(c => c.url.endsWith("/getChatAdministrators")).length, adminCallsBeforePrivate, "в личке права админа группы не запрашиваются");
+
+    await run({ chat: { id: 555, type: "private" }, from: { id: 222, first_name: "Админ" }, message_id: 7, text: "/AstroAI@AstroAI_1324bot show_build" });
+    sent = sentToTelegram(state);
+    assert.equal(sent.length, 4, "show_build с @ИмяБота тоже работает в личке");
+    assert.match(sent[3].body.text, /Текущая сборка Vercel/);
+    assert.match(sent[3].body.text, /dpl_synthetic/);
     assert.equal(state.external.length, 0);
   });
 });
