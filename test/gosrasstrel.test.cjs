@@ -86,7 +86,7 @@ test("полный сценарий в личке без фото: имя → п
   assert.equal(f.sent.length, 1);
   assert.match(f.sent[0].text, /Запись на Госрасстрел/);
   assert.match(f.sent[0].text, /Шаг 1 из 5/);
-  assert.match(f.sent[0].text, /не государственный сервис/i);
+  assert.doesNotMatch(f.sent[0].text, /шуточн|сатирич|государственн|gosrasstrel-test/i);
   assert.deepEqual(f.sent[0].reply_markup, { force_reply: true, selective: true, input_field_placeholder: "Имя или ник" });
   assert.deepEqual(f.sent[0].reply_parameters, { message_id: 1, allow_sending_without_reply: true });
 
@@ -119,11 +119,12 @@ test("полный сценарий в личке без фото: имя → п
   assert.equal(f.photos.length, 1);
   assert.equal(f.photos[0].photo.toString(), "fake-png-buffer");
   assert.equal(f.photos[0].chatId, f.chatId);
+  assert.match(f.photos[0].caption, /Ваш талон готов!/);
   assert.match(f.photos[0].caption, /Иван Иванов/);
   assert.match(f.photos[0].caption, /Х-0001/);
   assert.match(f.photos[0].caption, /Пришла квитанция за ЖКХ/);
   assert.match(f.photos[0].caption, /15 января 2027, 13:37 МСК/);
-  assert.match(f.photos[0].caption, /Не является государственным сервисом/);
+  assert.doesNotMatch(f.photos[0].caption, /шуточн|сатирич|государственн|gosrasstrel-test/i);
   assert.equal(f.cache.map.size, 0, "после получения талона сессия удалена");
 });
 
