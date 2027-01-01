@@ -72,6 +72,14 @@ test("formatSearchMessage: при найденной информации из �
   assert.equal(summary[1], longExtract);
 });
 
+test("stripWikiSections: служебные заголовки «== … ==» не попадают в текст", () => {
+  const raw = "Пушкин — поэт. == Биография == === Происхождение === Предки поэта.\n== Примечания ==\nТекст.\n";
+  const clean = search.stripWikiSections(raw);
+  assert.ok(!clean.includes("=="));
+  assert.ok(clean.includes("Пушкин — поэт."));
+  assert.ok(clean.includes("Предки поэта."));
+});
+
 test("formatSearchMessage: длинная справка из Википедии обрезается на целом предложении", () => {
   const sentences = [
     "Гравита́ция — универсальное фундаментальное взаимодействие в природе.",
@@ -93,12 +101,87 @@ test("formatSearchMessage: длинная справка из Википедии
   const summary = msg.match(/📖 <b>Кратко<\/b> <i>\(Википедия\)<\/i>:\n([\s\S]*?)\n\n📚/);
   assert.ok(summary);
   const text = summary[1];
-  assert.ok(text.length <= 600);
+  assert.ok(text.length <= 1500);
+  assert.equal(text, extract);
   assert.match(text, /[.!?]$/);
-  // Текст — это целые предложения из исходной статьи, без обрывков.
-  const whole = sentences.filter(s => text.includes(s));
-  assert.ok(whole.length >= 1);
-  assert.equal(text, whole.join(" "));
+});
+
+test("formatSearchMessage: справка из Википедии показывается целиком, а не 1–2 предложениями", () => {
+  const sentences = [
+    "Александр Сергеевич Пушкин — русский поэт, драматург и прозаик, заложивший основы русского реалистического направления.",
+    "Он является одним из самых авторитетных литературных деятелей первой трети XIX века.",
+    "Ещё при жизни Пушкина сложилась его репутация величайшего национального русского поэта.",
+    "Пушкин рассматривается как основоположник современного русского литературного языка.",
+    "Он родился в Москве 6 июня 1799 года и учился в Царскосельском лицее.",
+    "Первые стихотворения Пушкина были опубликованы в 1814 году, когда ему было пятнадцать лет.",
+    "Погиб поэт на дуэли с Жоржем Дантесом в 1837 году."
+  ];
+  const extract = sentences.join(" ");
+  const data = {
+    query: "Пушкин",
+    ddg: null,
+    wiki: { lang: "ru", title: "Пушкин, Александр Сергеевич", link: "https://ru.wikipedia.org/wiki/Пушкин,_Александр_Сергеевич", extract },
+    results: [],
+    sources: ["Википедия"]
+  };
+  const msg = search.formatSearchMessage(data);
+  const summary = msg.match(/📖 <b>Кратко<\/b> <i>\(Википедия\)<\/i>:\n([\s\S]*?)\n\n📚/);
+  assert.ok(summary);
+  assert.equal(summary[1], extract);
+  assert.ok(search.splitSentences(summary[1]).length >= 5);
+  assert.ok(!msg.includes("…"));
+  assert.doesNotMatch(msg, /Веб-выдача/);
+});
+
+test("pickSentences: минимум 5 предложений, затем режет по целому предложению в пределах лимита", () => {
+  const sentences = [
+    "Первое предложение короткое.",
+    "Второе предложение тоже короткое.",
+    "Третье предложение добавляет немного деталей.",
+    "Четвёртое предложение рассказывает о событиях.",
+    "Пятое предложение завершает краткое описание.",
+    "Шестое предложение продолжает рассказ и немного длиннее остальных, чтобы набрать объём.",
+    "Седьмое предложение — ещё больше подробностей, которые уже не помещаются в лимит целиком.",
+    "Восьмое предложение точно не попадает в итоговый текст."
+  ];
+  const picked = search.pickSentences(sentences.join(" "), 5, 400);
+  const pickedList = search.splitSentences(picked);
+  assert.ok(pickedList.length >= 5);
+  assert.ok(picked.length <= 400);
+  assert.ok(!picked.includes("…"));
+  assert.match(picked, /[.!?]$/);
+  assert.ok(pickedList.every(s => sentences.includes(s)), "только целые исходные предложения");
+  assert.ok(!picked.includes("Восьмое предложение"));
+});
+
+test("pickSentences: убирает обрывки и склеивает хвосты «Город-герой.»", () => {
+  const text = [
+    "Москва — столица России, город федерального значения.",
+    "РСФСР и СССР. Город-герой. В Москве находятся федеральные органы государственной власти России.",
+    "Расположена на западе России, на реке Москве."
+  ].join(" ");
+  const picked = search.pickSentences(text, 3, 1000);
+  const list = search.splitSentences(picked);
+  assert.ok(list.length >= 3);
+  assert.ok(picked.includes("СССР. Город-герой."));
+  assert.ok(list.every(s => s.length >= 20), "коротких обрывков нет");
+  assert.ok(!picked.includes("…"));
+});
+
+test("splitSentences: не рвёт фразу на «№ 21» и сокращениях", () => {
+  // «т. е.», «№ 21.» и «т. д.» — не конец предложения; фраза остаётся целой.
+  const text = "Директива № 21. План нападения был утверждён 18 декабря 1940 года. Он предусматривал блицкриг.";
+  const list = search.splitSentences(text);
+  assert.equal(list.length, 1);
+  assert.equal(list[0], text);
+
+  const abbr = search.splitSentences("Это т. е. пример с сокращениями и т. д. Продолжение идёт дальше.");
+  assert.equal(abbr.length, 1);
+  assert.equal(abbr[0], "Это т. е. пример с сокращениями и т. д. Продолжение идёт дальше.");
+
+  const normal = search.splitSentences("Город вырос за несколько веков. Теперь это мегаполис второго порядка.");
+  assert.equal(normal.length, 2);
+  assert.equal(normal[0], "Город вырос за несколько веков.");
 });
 
 test("formatSearchMessage: ответ DuckDuckGo без веб-результатов — без плашки веб-выдачи", () => {
