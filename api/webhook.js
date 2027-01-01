@@ -14,8 +14,7 @@ const { createModerationStore, BotStateError } = modState;
 // даём функции до 300 с (максимум Fluid Compute на Hobby).
 export const config = { maxDuration: 300 };
 
-// Временно скрытые функции: код сохранён, но команды не показываются в справке и не реагируют.
-const SHOW_BUILD_ENABLED = false;
+// Генерация картинок временно выключена: команда не показывается в справке и не реагирует.
 const PICTURES_ENABLED = false;
 
 // ============================================================
@@ -576,7 +575,8 @@ export default async function handler(req, res) {
       "Найдёт короткий ответ.\n\n" +
       "🛡️ <b>Группа и админы</b>\n" +
       "<code>/AstroAI admin</code>\n" +
-      "Откроет настройки модерации группы.\n\n" +
+      "Откроет настройки модерации группы.\n" +
+      "<code>/AstroAI show_build</code> — сведения о текущем развёртывании (для админов группы).\n\n" +
       "<code>/forward_info</code>\n" +
       "Покажет ID этого чата для FORWARD_TO_CHAT_ID (только для админов группы).\n\n" +
       "<code>/start</code> — показать это сообщение ещё раз"
@@ -807,7 +807,6 @@ export default async function handler(req, res) {
     const msgText = message && message.text ? String(message.text) : "";
     const m = msgText.match(/^\/astroai\s+admin(?:\s+([\s\S]+))?$/i);
     const showBuild = /^\/astroai\s+show_build\s*$/i.test(msgText);
-    if (showBuild && !SHOW_BUILD_ENABLED) return { ok: true };
     if (!m && !showBuild) return null;
     const rest = m ? (m[1] || "").trim() : "";
     const chat = message.chat || {};
