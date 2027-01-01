@@ -80,13 +80,16 @@ test("stripWikiSections: служебные заголовки «== … ==» н�
   assert.ok(clean.includes("Предки поэта."));
 });
 
-test("formatSearchMessage: длинная справка из Википедии обрезается на целом предложении", () => {
+test("formatSearchMessage: длинная справка из Википедии сокращается до 3–5 предложений и заканчивается целым предложением", () => {
   const sentences = [
     "Гравита́ция — универсальное фундаментальное взаимодействие в природе.",
     "В рамках классической механики объясняется законом всемирного тяготения Ньютона.",
     "Этот закон был сформулирован в тысяча шестьсот восемьдесят седьмом году.",
     "Согласно общей теории относительности тяготение описывается кривизной пространства-времени.",
-    "Эффекты гравитации заметны на самых разных масштабах — от планет до галактик."
+    "Эффекты гравитации заметны на самых разных масштабах — от планет до галактик.",
+    "Гравитация удерживает атмосферу и формирует орбиты планет.",
+    "Силы гравитации действуют между всеми телами, обладающими массой.",
+    "В микромире гравитация пренебрежимо слаба по сравнению с электромагнетизмом."
   ];
   const extract = sentences.join(" ");
   const data = {
@@ -101,39 +104,48 @@ test("formatSearchMessage: длинная справка из Википедии
   const summary = msg.match(/📖 <b>Кратко<\/b> <i>\(Википедия\)<\/i>:\n([\s\S]*?)\n\n📚/);
   assert.ok(summary);
   const text = summary[1];
-  assert.ok(text.length <= 1500);
-  assert.equal(text, extract);
+  const list = search.splitSentences(text);
+  assert.ok(list.length >= 3 && list.length <= 5, "3–5 предложений: " + list.length);
+  assert.ok(text.length <= 900, "коротко, а не 1500 знаков: " + text.length);
   assert.match(text, /[.!?]$/);
+  assert.ok(list.every(s => sentences.includes(s)), "только целые исходные предложения");
+  assert.ok(!text.includes("Микромир"), "хвост статьи не попадает");
 });
 
-test("formatSearchMessage: справка из Википедии показывается целиком, а не 1–2 предложениями", () => {
+test("formatSearchMessage: в ответе нет «Результатов из интернета» и плашки «Веб-выдача», источники остаются", () => {
   const sentences = [
     "Александр Сергеевич Пушкин — русский поэт, драматург и прозаик, заложивший основы русского реалистического направления.",
     "Он является одним из самых авторитетных литературных деятелей первой трети XIX века.",
     "Ещё при жизни Пушкина сложилась его репутация величайшего национального русского поэта.",
     "Пушкин рассматривается как основоположник современного русского литературного языка.",
-    "Он родился в Москве 6 июня 1799 года и учился в Царскосельском лицее.",
-    "Первые стихотворения Пушкина были опубликованы в 1814 году, когда ему было пятнадцать лет.",
-    "Погиб поэт на дуэли с Жоржем Дантесом в 1837 году."
+    "Прадед поэта был сержантом гвардии.",
+    "Дед, Лев Александрович, был полковником артиллерии."
   ];
   const extract = sentences.join(" ");
   const data = {
     query: "Пушкин",
     ddg: null,
     wiki: { lang: "ru", title: "Пушкин, Александр Сергеевич", link: "https://ru.wikipedia.org/wiki/Пушкин,_Александр_Сергеевич", extract },
-    results: [],
-    sources: ["Википедия"]
+    results: [{ url: "https://example.org/1", title: "Статья про Пушкина", snippet: "Сниппет статьи про Пушкина." }],
+    sources: ["DuckDuckGo", "Википедия"]
   };
   const msg = search.formatSearchMessage(data);
+  assert.doesNotMatch(msg, /Результаты из интернета/);
+  assert.doesNotMatch(msg, /Веб-выдача/);
+  assert.doesNotMatch(msg, /example\.org/);
+  assert.match(msg, /— <i>Источники: DuckDuckGo, Википедия<\/i>/);
+  assert.match(msg, /📚 <a href="https:\/\/ru\.wikipedia\.org\/wiki\/Пушкин,_Александр_Сергеевич">Википедия: /);
   const summary = msg.match(/📖 <b>Кратко<\/b> <i>\(Википедия\)<\/i>:\n([\s\S]*?)\n\n📚/);
   assert.ok(summary);
-  assert.equal(summary[1], extract);
-  assert.ok(search.splitSentences(summary[1]).length >= 5);
+  const list = search.splitSentences(summary[1]);
+  assert.ok(list.length >= 3 && list.length <= 5, "3–5 предложений");
+  // Факты про родственников не выводятся отдельными пунктами: они склеены в хвост
+  // основной фразы, а не висят самостоятельными «Дед…»/«Прадед…» в конце.
+  assert.ok(!list.some(s => /^(?:Дед|Прадед)\b/.test(s)), "нет отдельных предложений про родственников");
   assert.ok(!msg.includes("…"));
-  assert.doesNotMatch(msg, /Веб-выдача/);
 });
 
-test("pickSentences: минимум 5 предложений, затем режет по целому предложению в пределах лимита", () => {
+test("pickSentences: минимум 3 предложения, максимум 5, в пределах лимита знаков", () => {
   const sentences = [
     "Первое предложение короткое.",
     "Второе предложение тоже короткое.",
@@ -144,37 +156,43 @@ test("pickSentences: минимум 5 предложений, затем реж�
     "Седьмое предложение — ещё больше подробностей, которые уже не помещаются в лимит целиком.",
     "Восьмое предложение точно не попадает в итоговый текст."
   ];
-  const picked = search.pickSentences(sentences.join(" "), 5, 400);
+  const picked = search.pickSentences(sentences.join(" "), 3, 400, 5);
   const pickedList = search.splitSentences(picked);
-  assert.ok(pickedList.length >= 5);
-  assert.ok(picked.length <= 400);
+  assert.ok(pickedList.length >= 3);
+  assert.ok(picked.length <= 460);
   assert.ok(!picked.includes("…"));
   assert.match(picked, /[.!?]$/);
   assert.ok(pickedList.every(s => sentences.includes(s)), "только целые исходные предложения");
   assert.ok(!picked.includes("Восьмое предложение"));
+
+  // Лимит по количеству предложений: не больше 5 даже при длинном тексте.
+  const many = sentences.join(" ");
+  assert.ok(search.splitSentences(search.pickSentences(many, 3, 5000, 5)).length <= 5);
 });
 
-test("pickSentences: убирает обрывки и склеивает хвосты «Город-герой.»", () => {
+test("pickSentences: обрывки-«продолжения» (строчная буква, короткие куски) приклеиваются к фразе", () => {
   const text = [
     "Москва — столица России, город федерального значения.",
-    "РСФСР и СССР. Город-герой. В Москве находятся федеральные органы государственной власти России.",
+    "РСФСР и СССР. город-герой и крупнейший мегаполис страны.",
     "Расположена на западе России, на реке Москве."
   ].join(" ");
   const picked = search.pickSentences(text, 3, 1000);
   const list = search.splitSentences(picked);
-  assert.ok(list.length >= 3);
-  assert.ok(picked.includes("СССР. Город-герой."));
-  assert.ok(list.every(s => s.length >= 20), "коротких обрывков нет");
+  assert.ok(list.length >= 2);
+  assert.ok(picked.includes("город-герой и крупнейший мегаполис страны."));
   assert.ok(!picked.includes("…"));
+  assert.match(picked, /[.!?]$/);
 });
 
 test("splitSentences: не рвёт фразу на «№ 21» и сокращениях", () => {
-  // «т. е.», «№ 21.» и «т. д.» — не конец предложения; фраза остаётся целой.
+  // «№ 21.» не завершает предложение: кусок «План нападения…» остаётся с первой фразой.
   const text = "Директива № 21. План нападения был утверждён 18 декабря 1940 года. Он предусматривал блицкриг.";
   const list = search.splitSentences(text);
-  assert.equal(list.length, 1);
-  assert.equal(list[0], text);
+  assert.equal(list.length, 2);
+  assert.equal(list[0], "Директива № 21. План нападения был утверждён 18 декабря 1940 года.");
+  assert.equal(list[1], "Он предусматривал блицкриг.");
 
+  // «т. е.» и «т. д.» — не конец предложения; фраза остаётся целой.
   const abbr = search.splitSentences("Это т. е. пример с сокращениями и т. д. Продолжение идёт дальше.");
   assert.equal(abbr.length, 1);
   assert.equal(abbr[0], "Это т. е. пример с сокращениями и т. д. Продолжение идёт дальше.");
@@ -199,15 +217,17 @@ test("formatSearchMessage: ответ DuckDuckGo без веб-результа�
   assert.match(msg, /Источники: DuckDuckGo Instant Answer/);
 });
 
-test("formatSearchMessage: пустая выдача без справки по-прежнему сообщает, что поисковики ничего не вернули", () => {
+test("formatSearchMessage: пустая выдача — без плашки «Веб-выдача» и без «Результатов из интернета»", () => {
   const data = { query: "нечто", ddg: null, wiki: null, results: [], sources: [] };
   const msg = search.formatSearchMessage(data);
-  assert.match(msg, /Веб-выдача/);
-  assert.match(msg, /не вернули результатов/);
+  assert.doesNotMatch(msg, /Веб-выдача/);
+  assert.doesNotMatch(msg, /Результаты из интернета/);
+  assert.doesNotMatch(msg, /не вернули результатов/);
+  assert.match(msg, /AstroAI Search/);
   assert.equal(data.results.length, 0);
 });
 
-test("formatSearchMessage: сниппеты и заголовки результатов не обрываются многоточием", () => {
+test("formatSearchMessage: результаты поиска в ответ не выводятся, но попадают в строку источников", () => {
   const data = {
     query: "космос",
     ddg: null,
@@ -215,12 +235,22 @@ test("formatSearchMessage: сниппеты и заголовки результ
     results: [{
       url: "https://example.org/space",
       title: "Очень длинный заголовок статьи про космос который не помещается в лимит и режется",
-      snippet: "Космос — пространство за пределами атмосферы Земли. Далее идёт ещё очень много текста, который не помещается в лимит сниппета и должен обрезаться по целому предложению."
+      snippet: "Космос — пространство за пределами атмосферы Земли. Далее идёт ещё очень много текста."
     }],
-    sources: ["DuckDuckGo"]
+    sources: []
   };
   const msg = search.formatSearchMessage(data);
-  assert.match(msg, /Результаты из интернета/);
+  assert.doesNotMatch(msg, /Результаты из интернета/);
+  assert.doesNotMatch(msg, /example\.org/);
+  assert.doesNotMatch(msg, /Очень длинный заголовок/);
+  assert.match(msg, /Источники: Поиск в интернете/);
   assert.ok(!msg.includes("…"));
-  assert.match(msg, /Космос — пространство за пределами атмосферы Земли\./);
+
+  // Если источники уже названы (DuckDuckGo и т. п.) — дубликат не добавляется.
+  const msg2 = search.formatSearchMessage(Object.assign({}, data, { sources: ["DuckDuckGo"] }));
+  assert.match(msg2, /Источники: DuckDuckGo<\/i>/);
+  assert.doesNotMatch(msg2, /Поиск в интернете/);
+  assert.equal(search.buildSourcesLine({ sources: ["Википедия"] }, true), "Википедия, Поиск в интернете");
+  assert.equal(search.buildSourcesLine({ sources: ["Bing", "Википедия"] }, true), "Bing, Википедия");
+  assert.equal(search.buildSourcesLine({ sources: [] }, false), "");
 });
