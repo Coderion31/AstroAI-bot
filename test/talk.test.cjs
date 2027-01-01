@@ -48,7 +48,7 @@ function fixture(options = {}) {
     getCache: () => cache,
     token: "987654:SYNTHETIC",
     botUsername: "AstroAI_1324bot",
-    config: { url: "https://text.pollinations.ai/openai", model: "openai-fast", apiKey: "" },
+    config: { url: talk.DEFAULT_API_URL, model: talk.DEFAULT_MODEL, apiKey: "test-key" },
     fetcher,
     defer: promise => tasks.push(promise)
   };
@@ -87,14 +87,14 @@ test("личка: /AstroAI Talk с вопросом отвечает, форма
   assert.equal(await f.run(msg(p, "/AstroAI Talk Привет! Напиши калькулятор на Python")), true);
   assert.equal(f.calls.length, 1);
   const call = f.calls[0];
-  assert.equal(call.url, "https://text.pollinations.ai/openai");
+  assert.equal(call.url, "https://nixoryabuse.eu.cc/v1/chat/completions");
   assert.equal(call.opts.method, "POST");
   assert.equal(call.opts.redirect, "error");
-  assert.equal(call.opts.headers.Authorization, undefined);
+  assert.equal(call.opts.headers.Authorization, "Bearer test-key");
   assert.equal(call.opts.headers["Content-Type"], "application/json");
-  assert.equal(call.body.model, "openai-fast");
-  assert.equal(call.body.private, true);
-  assert.equal(call.body.referrer, "astroai-bot");
+  assert.equal(call.body.model, "deepseek-v4.1-flash-1017:omicron");
+  assert.equal(call.body.private, undefined);
+  assert.equal(call.body.referrer, undefined);
   assert.equal(call.body.messages[0].role, "system");
   assert.match(call.body.messages[0].content, /Аня/);
   assert.deepEqual(call.body.messages[1], { role: "user", content: "Привет! Напиши калькулятор на Python" });
@@ -336,10 +336,10 @@ test("если Telegram не принял HTML, ответ уходит прос
   assert.ok(sent[1].text.includes("print(1 < 2)"));
 });
 
-test("configFromEnv: по умолчанию Pollinations, ключ и модель из env, небезопасный URL отбрасывается", async () => {
+test("configFromEnv: по умолчанию Nixory, ключ и модель из env, небезопасный URL отбрасывается", async () => {
   const defaults = talk.configFromEnv({});
-  assert.equal(defaults.url, talk.DEFAULT_API_URL);
-  assert.equal(defaults.model, "openai-fast");
+  assert.equal(defaults.url, "https://nixoryabuse.eu.cc/v1/chat/completions");
+  assert.equal(defaults.model, "deepseek-v4.1-flash-1017:omicron");
   assert.equal(defaults.apiKey, "");
 
   const custom = talk.configFromEnv({
@@ -358,15 +358,26 @@ test("configFromEnv: по умолчанию Pollinations, ключ и моде�
   const f = fixture({
     reply: async (url, opts) => {
       assert.equal(opts.headers.Authorization, "Bearer secret-key");
-      const body = JSON.parse(opts.body);
-      assert.equal(body.private, undefined);
-      assert.equal(body.referrer, undefined);
       return okReply("Ответ модели");
     }
   });
   f.ctx.config = custom;
   await f.run(msg(peer(), "/AstroAI Talk привет"));
   assert.equal(f.messages.at(-1).text, "Ответ модели");
+});
+
+test("без TALK_API_KEY запрос к ИИ не отправляется", async () => {
+  const f = fixture();
+  f.ctx.config = talk.configFromEnv({});
+  assert.equal(await f.run(msg(peer(), "/AstroAI Talk привет")), true);
+  assert.equal(f.calls.length, 0);
+  assert.match(f.messages.at(-1).text, /не настроен/);
+  assert.match(f.messages.at(-1).text, /TALK_API_KEY/);
+
+  const r = await talk.askAI([{ role: "user", content: "привет" }], { url: talk.DEFAULT_API_URL, model: talk.DEFAULT_MODEL, apiKey: "" }, () => {
+    throw new Error("fetcher must not be called");
+  });
+  assert.deepEqual(r, { notConfigured: true });
 });
 
 test("история ограничена: после серии реплик в запрос уходит не больше MAX_HISTORY прошлых сообщений", async () => {
@@ -391,16 +402,18 @@ test("реальный webhook: /AstroAI Talk уходит в ИИ и отвеч
     BOT_WEBHOOK_SECRET: "talk-webhook-secret",
     BOT_USERNAME: "AstroAI_1324bot",
     VERCEL_ENV: "production",
-    GINT_ACTIVATION: ""
+    GINT_ACTIVATION: "",
+    TALK_API_KEY: "synthetic-key"
   };
   const old = {};
-  for (const [key, value] of Object.entries(settings)) { old[key] = process.env[key]; process.env[key] = value; }
   for (const key of ["TALK_API_URL", "TALK_API_KEY", "TALK_MODEL"]) { old[key] = process.env[key]; delete process.env[key]; }
+  for (const [key, value] of Object.entries(settings)) { old[key] = process.env[key]; process.env[key] = value; }
   const calls = [];
   globalThis.fetch = async (url, opts) => {
     const body = opts && opts.body ? JSON.parse(opts.body) : null;
     calls.push({ url, body });
-    if (url.startsWith("https://text.pollinations.ai/openai")) {
+    if (url === "https://nixoryabuse.eu.cc/v1/chat/completions") {
+      assert.equal(opts.headers.Authorization, "Bearer synthetic-key");
       return Response.json({ choices: [{ message: { content: "Привет! Я на связи." } }] });
     }
     if (url.endsWith("/sendChatAction")) return Response.json({ ok: true, result: true });
@@ -424,7 +437,7 @@ test("реальный webhook: /AstroAI Talk уходит в ИИ и отвеч
     for (let i = 0; i < 100 && !calls.some(c => c.url.endsWith("/sendMessage")); i += 1) {
       await new Promise(resolve => setTimeout(resolve, 5));
     }
-    const aiCall = calls.find(c => c.url.startsWith("https://text.pollinations.ai/openai"));
+    const aiCall = calls.find(c => c.url === "https://nixoryabuse.eu.cc/v1/chat/completions");
     assert.ok(aiCall);
     assert.deepEqual(aiCall.body.messages.at(-1), { role: "user", content: "Привет" });
     const sent = calls.find(c => c.url.endsWith("/sendMessage"));
