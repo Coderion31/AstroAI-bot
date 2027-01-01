@@ -1016,7 +1016,7 @@ export default async function handler(req, res) {
       us.warn = 0;
       us.ads = 0;
       await stateWrite(st);
-      await adminSend({ text: "🕊️ Помиловал " + userId + ": снял мут/бан и обнулил предупреждения." }).catch(function () { return null; });
+      await adminSend({ text: "🕊️ Помилование с того света для " + userId + ": снял мут/бан и обнулил предупреждения." }).catch(function () { return null; });
       return { ok: true };
     }
     if (sub === "punishments" || sub === "punish") {
@@ -1046,13 +1046,13 @@ export default async function handler(req, res) {
         "• <code>/AstroAI admin list</code> — статус и список\n" +
         "• <code>/AstroAI admin punishments</code> — кто и сколько нарушал\n\n" +
         "Ручное наказание (ответом на сообщение или по ID/@username):\n" +
-        "• <code>/AstroAI admin ban [ID|@username]</code> — выбрать меру: мут/бан, срок или вечный бан\n" +
+        "• <code>/AstroAI admin ban [ID|@username]</code> — выбрать меру: мут/бан, срок, расстрелы, казни или помилование с того света\n" +
         "• <code>/AstroAI admin mute [ID|@username]</code> — то же меню наказаний\n" +
         "• <code>/AstroAI admin punish [ID|@username]</code> — то же меню наказаний\n\n" +
         "Работа с наказаниями (по ID пользователя):\n" +
         "• <code>/AstroAI admin unmute ID</code> — снять мут\n" +
         "• <code>/AstroAI admin unban ID</code> — разбанить\n" +
-        "• <code>/AstroAI admin pardon ID</code> — полное помилование (мут+бан+предупреждения)\n" +
+        "• <code>/AstroAI admin pardon ID</code> — помилование с того света (мут+бан+предупреждения)\n" +
         "• <code>/AstroAI admin warn ID</code> — обнулить предупреждения\n" +
         "• <code>/AstroAI admin reset</code> — сбросить свои слова и счётчики\n\n" +
         "• <code>/forward_info</code> — показать ID этого чата для FORWARD_TO_CHAT_ID (только админам группы)\n\n" +
@@ -1319,7 +1319,28 @@ export default async function handler(req, res) {
       getUserIdCache: getUserIdCache,
       isChatAdmin,
       restrict: tgRestrict,
-      ban: tgBan
+      ban: tgBan,
+      unmute: tgUnmute,
+      unban: tgUnban,
+      resetWarnings: async (chatIdValue, userIdValue) => {
+        try {
+          const st = await stateRead();
+          const cs = modChatState(st, String(chatIdValue));
+          const us = modUserState(cs, String(userIdValue));
+          if (us.warn || us.ads) {
+            us.warn = 0;
+            us.ads = 0;
+            await stateWrite(st);
+          }
+          return true;
+        } catch (error) {
+          if (error instanceof BotStateError) {
+            console.warn(error.message);
+            return false;
+          }
+          throw error;
+        }
+      }
     }).catch(error => {
       console.warn("Ручное наказание недоступно:", error && error.message || error);
       return false;
