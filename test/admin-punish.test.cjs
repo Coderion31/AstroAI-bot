@@ -29,6 +29,7 @@ function fixture(options = {}) {
   const userCache = createCache();
   const sent = [];
   const actions = [];
+  const pardonActions = [];
   const admins = new Set(["222"]);
   let messageId = 9000;
   let adminCheck = options.adminCheck || (async (cid, uid) => admins.has(String(uid)));
@@ -48,6 +49,18 @@ function fixture(options = {}) {
       if (typeof options.action === "function") return options.action("ban");
       return Response.json({ ok: true, result: true });
     },
+    unmute: async (cid, uid) => {
+      pardonActions.push({ type: "unmute", chatId: cid, userId: uid });
+      return Response.json({ ok: true, result: true });
+    },
+    unban: async (cid, uid) => {
+      pardonActions.push({ type: "unban", chatId: cid, userId: uid });
+      return Response.json({ ok: true, result: true });
+    },
+    resetWarnings: async (cid, uid) => {
+      pardonActions.push({ type: "resetWarnings", chatId: cid, userId: uid });
+      return options.resetWarnings === undefined ? true : options.resetWarnings;
+    },
     send: async data => { sent.push(data); return { ok: true, result: { message_id: ++messageId } }; }
   };
   const chat = { id: chatId, type: options.chatType || "supergroup" };
@@ -65,7 +78,7 @@ function fixture(options = {}) {
     reply_to_message: { message_id: targetMsgId, from: target, text: "спам" }
   });
   return {
-    chatId, cache, userCache, sent, actions, admins, ctx, admin, target, chat,
+    chatId, cache, userCache, sent, actions, pardonActions, admins, ctx, admin, target, chat,
     groupMessage, reply, startReply,
     lastId: () => messageId,
     run: msg => punish.handle(msg, ctx)
@@ -215,7 +228,7 @@ test("проверки: не-админ, личка, наказание адми
 test("валидация меры, срока и причины; отмена; мут только в супергруппе", async () => {
   const f = fixture();
   await f.run(f.startReply());
-  await f.run(f.reply("9"));
+  await f.run(f.reply("99"));
   assert.match(f.sent.at(-1).text, /Нет такой меры/);
   await f.run(f.reply("0"));
   assert.equal(f.sent.at(-1).text, "Наказание отменено.");
@@ -243,6 +256,61 @@ test("валидация меры, срока и причины; отмена; �
   await m.run(m.reply("спам"));
   assert.equal(m.actions.length, 1);
   assert.equal(m.actions[0].type, "ban");
+});
+
+test("меню содержит стандартные расстрелы и казни, каждая — вечный бан с тематическим уведомлением", async () => {
+  const expected = [
+    ["8", "Расстрел", "🔫"],
+    ["9", "Расстрел в упор", "🔫"],
+    ["10", "Расстрел из пулемёта", "🔫"],
+    ["11", "Казнь: Электрический стул", "⚡"],
+    ["12", "Казнь: Виселица", "🪢"],
+    ["13", "Казнь: Гильотина", "🪓"],
+    ["14", "Казнь: Газовая камера", "☠️"],
+    ["15", "Казнь: Смертельная инъекция", "💉"]
+  ];
+  for (const [choice, label, icon] of expected) {
+    const f = fixture();
+    await f.run(f.startReply());
+    assert.match(f.sent[0].text, new RegExp(choice + "\\. " + label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.match(f.sent[0].text, /16\. Помилование с того света/);
+    await f.run(f.reply(choice));
+    await f.run(f.reply("приговор"));
+    assert.equal(f.actions.length, 1);
+    assert.equal(f.actions[0].type, "ban");
+    assert.equal(f.actions[0].until, 0, "особое наказание — бан навсегда");
+    assert.match(f.sent.at(-1).text, new RegExp(icon));
+    assert.ok(f.sent.at(-1).text.includes("<b>" + label + "</b>"));
+    assert.match(f.sent.at(-1).text, /бан навсегда/);
+    assert.match(f.sent.at(-1).text, /Причина: приговор/);
+  }
+});
+
+test("помилование с того света: снимает бан и мут, обнуляет предупреждения и уведомляет чат", async () => {
+  const f = fixture();
+  await f.run(f.startReply(88));
+  await f.run(f.reply("16"));
+  assert.equal(f.actions.length, 0);
+  assert.deepEqual(f.pardonActions.map(a => a.type), ["unmute", "unban", "resetWarnings"]);
+  assert.ok(f.pardonActions.every(a => String(a.chatId) === String(f.chatId) && a.userId === 555));
+  assert.equal(f.sent.length, 2);
+  assert.match(f.sent[1].text, /помилование с того света/);
+  assert.match(f.sent[1].text, /бан снят/);
+  assert.match(f.sent[1].text, /мут снят/);
+  assert.match(f.sent[1].text, /предупреждения обнулены/);
+  assert.match(f.sent[1].text, /Нарушитель Петров/);
+  assert.equal(f.sent[1].reply_parameters.message_id, 88);
+  assert.equal(f.cache.map.size, 0);
+});
+
+test("помилование с того света: если Telegram не разрешил бан/мут — ошибка админу", async () => {
+  const f = fixture();
+  f.ctx.unban = async () => Response.json({ ok: false, description: "Bad Request" });
+  f.ctx.unmute = async () => Response.json({ ok: false, description: "Bad Request" });
+  await f.run(f.startReply());
+  await f.run(f.reply("16"));
+  assert.match(f.sent.at(-1).text, /Не удалось применить помилование/);
+  assert.equal(f.cache.map.size, 0);
 });
 
 test("ошибка Telegram API показывается админу, сессия закрывается", async () => {
