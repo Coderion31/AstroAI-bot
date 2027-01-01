@@ -7,6 +7,7 @@ import astroSearchModule from "../lib/astro-search.cjs";
 import talkModule from "../lib/talk.cjs";
 import gamesModule from "../lib/games.cjs";
 import userIdModule from "../lib/user-id.cjs";
+import gosrasstrelModule from "../lib/gosrasstrel.cjs";
 import modState from "../lib/mod-state.cjs";
 import { isAnonymousGroupAdmin } from "../lib/anonymous-admin.cjs";
 const { createModerationStore, BotStateError } = modState;
@@ -424,6 +425,11 @@ export default async function handler(req, res) {
     return getCache({ namespace: "astroai-userids-" + TELEGRAM_TOKEN.split(":")[0] });
   }
 
+  // Временные сессии шуточной записи на Госрасстрел (TTL 15 минут, без постоянного хранения).
+  function getGosrasstrelCache() {
+    return getCache({ namespace: "astroai-gosrasstrel-" + TELEGRAM_TOKEN.split(":")[0] });
+  }
+
   async function tgTyping() {
     await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/sendChatAction", {
       method: "POST",
@@ -574,6 +580,9 @@ export default async function handler(req, res) {
       "🔎 <b>Поиск в интернете</b>\n" +
       "<code>/AstroAI Search Почему небо голубое?</code>\n" +
       "Найдёт короткий ответ.\n\n" +
+      "🎟️ <b>Запись на Госрасстрел</b>\n" +
+      "<code>/AstroAI Запись на Госрасстрел</code>\n" +
+      "Шуточный сатирический талон с сайта gosrasstrel-test.web.app (не госуслуга).\n\n" +
       "🛡️ <b>Группа и админы</b>\n" +
       "<code>/AstroAI admin</code>\n" +
       "Откроет настройки модерации группы.\n\n" +
@@ -1289,6 +1298,26 @@ export default async function handler(req, res) {
   });
   if (moderated || gintHandled) return res.status(200).json({ ok: true });
   if (update.edited_message) return res.status(200).json({ ok: true });
+
+  // /AstroAI Запись на Госрасстрел — шуточная пошаговая запись и талон с сайта.
+  // Обрабатывается до остальных команд, чтобы ловить и текстовые ответы, и фото.
+  if (update.message) {
+    const gosHandled = await gosrasstrelModule.handle(update.message, {
+      send: tgSend,
+      token: TELEGRAM_TOKEN,
+      botUsername: process.env.BOT_USERNAME || "AstroAI_1324bot",
+      getCache: getGosrasstrelCache,
+      waitUntil: promise => waitUntil(promise)
+    }).catch(error => {
+      console.warn("Госрасстрел недоступен:", error && error.message || error);
+      return false;
+    });
+    if (gosHandled) {
+      res.status(200).json({ ok: true });
+      return;
+    }
+  }
+
   if (update.message && update.message.text) {
     // Админ-команды (только для админов группы)
     const adminCmd = await handleAdminCommand(update.message).catch(async error => {
