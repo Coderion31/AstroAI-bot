@@ -578,7 +578,7 @@ export default async function handler(req, res) {
       "<code>/AstroAI admin</code>\n" +
       "Откроет настройки модерации группы.\n\n" +
       "<code>/forward_info</code>\n" +
-      "Покажет ID чата.\n\n" +
+      "Покажет ID этого чата для FORWARD_TO_CHAT_ID (только для админов группы).\n\n" +
       "<code>/start</code> — показать это сообщение ещё раз"
     );
   }
@@ -1008,6 +1008,7 @@ export default async function handler(req, res) {
         "• <code>/AstroAI admin pardon ID</code> — полное помилование (мут+бан+предупреждения)\n" +
         "• <code>/AstroAI admin warn ID</code> — обнулить предупреждения\n" +
         "• <code>/AstroAI admin reset</code> — сбросить свои слова и счётчики\n\n" +
+        "• <code>/forward_info</code> — показать ID этого чата для FORWARD_TO_CHAT_ID (только админам группы)\n\n" +
         "Реклама: 1-й раз — предупреждение, 2-й — мут 3 часа, 3-й — бессрочный бан.\n" +
         "Запрещённые слова: 1–2 — предупреждения, 3-й — мут 3 часа, дальше баны на 1, 7 и 30 дней и бессрочный."
     }).catch(function () { return null; });
@@ -1383,20 +1384,46 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   }
 
-  // --- /forward_info: показать ID чата, откуда последний апдейт (кроме лички) ---
-  if (update.message && update.message.text && update.message.text === "/forward_info") {
-    // id исходящего чата отправителя (группа/канал), если это не личка
-    const srcChat = update.message.chat;
-    let infoText = "Отправь эту команду из группы/канала, куда должна идти пересылка.\n\n";
-    if (srcChat && srcChat.type !== "private") {
-      infoText = "ID этого чата: <code>" + srcChat.id + "</code>\n\n" +
-        "Пропиши его в env FORWARD_TO_CHAT_ID (для канала — с минусом, например <code>-1001234567890</code>).";
-    } else {
-      infoText += "Пока вижу только личку — команду нужно писать прямо в группе/канале.";
+  // --- /forward_info: показать ID этого чата для FORWARD_TO_CHAT_ID (только админы группы) ---
+  const forwardInfo = update.message && update.message.text
+    ? update.message.text.trim().match(/^\/forward_info(?:@([a-z0-9_]+))?$/i)
+    : null;
+  if (forwardInfo) {
+    const botUsername = process.env.BOT_USERNAME || "AstroAI_1324bot";
+    const addressed = forwardInfo[1];
+    if (!addressed || addressed.toLowerCase() === botUsername.toLowerCase()) {
+      const msg = update.message;
+      const srcChat = msg.chat || {};
+      const fields = {};
+      if (msg.is_topic_message && Number.isSafeInteger(msg.message_thread_id) && msg.message_thread_id > 0) {
+        fields.message_thread_id = msg.message_thread_id;
+      }
+      if (Number.isSafeInteger(msg.message_id) && msg.message_id > 0) {
+        fields.reply_parameters = { message_id: msg.message_id, allow_sending_without_reply: true };
+      }
+      let infoText;
+      if (srcChat.type !== "group" && srcChat.type !== "supergroup") {
+        // В личке и каналах команда недоступна: ID чата видят только админы группы.
+        infoText = "Эта команда работает только в группах и доступна их администраторам.";
+      } else {
+        const chatId = String(srcChat.id);
+        // Анонимный админ пишет от имени группы: sender_chat совпадает с этим чатом.
+        const anonymousAdmin = Boolean(msg.sender_chat) && String(msg.sender_chat.id) === chatId;
+        const fromId = msg.from && msg.from.id;
+        const allowed = anonymousAdmin ? true : await isChatAdmin(chatId, fromId);
+        if (allowed === null || allowed === undefined) {
+          infoText = "⚠️ Не удалось проверить права администратора. Попробуй ещё раз чуть позже.";
+        } else if (!allowed) {
+          infoText = "⛔ Эта команда только для админов группы.";
+        } else {
+          infoText = "ID этого чата: <code>" + srcChat.id + "</code>\n\n" +
+            "Пропиши его в env FORWARD_TO_CHAT_ID (для канала — с минусом, например <code>-1001234567890</code>).";
+        }
+      }
+      await tgSend(Object.assign(fields, { text: infoText })).catch(function () { return null; });
+      res.status(200).json({ ok: true });
+      return;
     }
-    await tgSend({ text: infoText }).catch(function () { return null; });
-    res.status(200).json({ ok: true });
-    return;
   }
 
   if (update.message && update.message.text === "/start") {
