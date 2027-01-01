@@ -8,6 +8,7 @@ import talkModule from "../lib/talk.cjs";
 import gamesModule from "../lib/games.cjs";
 import userIdModule from "../lib/user-id.cjs";
 import gosrasstrelModule from "../lib/gosrasstrel.cjs";
+import adminPunishModule from "../lib/admin-punish.cjs";
 import modState from "../lib/mod-state.cjs";
 import { isAnonymousGroupAdmin } from "../lib/anonymous-admin.cjs";
 const { createModerationStore, BotStateError } = modState;
@@ -428,6 +429,11 @@ export default async function handler(req, res) {
   // Временные сессии шуточной записи на Госрасстрел (TTL 15 минут, без постоянного хранения).
   function getGosrasstrelCache() {
     return getCache({ namespace: "astroai-gosrasstrel-" + TELEGRAM_TOKEN.split(":")[0] });
+  }
+
+  // Временные сессии ручного наказания в /AstroAI admin (TTL 15 минут).
+  function getAdminPunishCache() {
+    return getCache({ namespace: "astroai-admin-punish-" + TELEGRAM_TOKEN.split(":")[0] });
   }
 
   async function tgTyping() {
@@ -1039,6 +1045,10 @@ export default async function handler(req, res) {
         "• <code>/AstroAI admin remove слово</code> — убрать слово\n" +
         "• <code>/AstroAI admin list</code> — статус и список\n" +
         "• <code>/AstroAI admin punishments</code> — кто и сколько нарушал\n\n" +
+        "Ручное наказание (ответом на сообщение или по ID/@username):\n" +
+        "• <code>/AstroAI admin ban [ID|@username]</code> — выбрать меру: мут/бан, срок или вечный бан\n" +
+        "• <code>/AstroAI admin mute [ID|@username]</code> — то же меню наказаний\n" +
+        "• <code>/AstroAI admin punish [ID|@username]</code> — то же меню наказаний\n\n" +
         "Работа с наказаниями (по ID пользователя):\n" +
         "• <code>/AstroAI admin unmute ID</code> — снять мут\n" +
         "• <code>/AstroAI admin unban ID</code> — разбанить\n" +
@@ -1298,6 +1308,27 @@ export default async function handler(req, res) {
   });
   if (moderated || gintHandled) return res.status(200).json({ ok: true });
   if (update.edited_message) return res.status(200).json({ ok: true });
+
+  if (update.message) {
+    // /AstroAI admin ban|mute|punish — ручное наказание участника с выбором меры.
+    const adminPunishHandled = await adminPunishModule.handle(update.message, {
+      send: tgSend,
+      token: TELEGRAM_TOKEN,
+      botUsername: process.env.BOT_USERNAME || "AstroAI_1324bot",
+      getCache: getAdminPunishCache,
+      getUserIdCache: getUserIdCache,
+      isChatAdmin,
+      restrict: tgRestrict,
+      ban: tgBan
+    }).catch(error => {
+      console.warn("Ручное наказание недоступно:", error && error.message || error);
+      return false;
+    });
+    if (adminPunishHandled) {
+      res.status(200).json({ ok: true });
+      return;
+    }
+  }
 
   // /AstroAI Запись на Госрасстрел — шуточная пошаговая запись и талон с сайта.
   // Обрабатывается до остальных команд, чтобы ловить и текстовые ответы, и фото.
