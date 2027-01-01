@@ -538,7 +538,7 @@ export default async function handler(req, res) {
     return { ok: true };
   }
 
-  // ---------- /AstroAI <запрос> : поиск по Википедии ----------
+  // ---------- /AstroAI : приветствие и список функций ----------
   // Текст приветствия / перечня всех функций
   function astroWelcomeText() {
     return (
@@ -573,8 +573,8 @@ export default async function handler(req, res) {
       "<code>/AstroAI Search Егор Летов</code>\n" +
       "<code>/AstroAI Search Битва при Грюнвальде</code>\n" +
       "<code>/AstroAI Search история России</code>\n\n" +
-      "Можно и без слова Search: <code>/AstroAI Почему небо голубое?</code>\n\n" +
-      "Ищу в поисковой выдаче (DuckDuckGo, Mojeek, Bing), Википедии и мгновенных ответах DuckDuckGo."
+      "Ищу в поисковой выдаче (DuckDuckGo, Mojeek, Bing), Википедии и мгновенных ответах DuckDuckGo.\n" +
+      "Без слова Search команда <code>/AstroAI</code> ничего не ищет."
     );
   }
 
@@ -582,14 +582,23 @@ export default async function handler(req, res) {
     const m = text.match(/^\/astroai(?:\s+([\s\S]+))?$/i);
     if (!m) return null;
     const raw = (m[1] ? m[1].trim() : "").replace(/[’‘`´]/g, "'");
-    // /AstroAI без запроса, а также start/help — поздороваться и рассказать о функциях
+    // /AstroAI без текста, а также start/help — поздороваться и рассказать о функциях
     if (!raw || /^(start|старт|help|помощь|справка|команды|menu|меню)$/i.test(raw)) {
       await tgSend({ text: astroWelcomeText() });
       return { ok: true };
     }
-    // /AstroAI Search <запрос> или просто /AstroAI <запрос> — поиск в интернете
+    // Поиск в интернете — только через /AstroAI Search <запрос>.
+    // Голое /AstroAI <текст> — это не команда поиска: подсказываем, как правильно.
     const sm = raw.match(/^(?:search|поиск|найди|искать)(?:\s+([\s\S]+))?$/i);
-    const query = sm ? (sm[1] || "").trim() : raw;
+    if (!sm) {
+      await tgSend({
+        text: "⚠️ Команда не распознана.\n\n" +
+          "Поиск в интернете: <code>/AstroAI Search ваш запрос</code>\n" +
+          "Все команды: <code>/AstroAI</code>"
+      });
+      return { ok: true };
+    }
+    const query = (sm[1] || "").trim();
     if (!query) {
       await tgSend({ text: searchHelpText() });
       return { ok: true };
