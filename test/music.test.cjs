@@ -180,33 +180,33 @@ test("wrong bot suffix, anonymous and forwarded origin do not dispatch", async (
   assert.equal(f.messages.length, 0);
 });
 
-test("no paid provider or unauthorized Telegram channel paths exist in the webhook route", () => {
+test("webhook routes Music through the ligaudio handler with no paid provider or unauthorized Telegram channel paths", () => {
   const fs = require("node:fs");
   const source = fs.readFileSync(require.resolve("../api/webhook.js"), "utf8");
-  assert.match(source, /await music\.handle\(update\.message\)/);
+  assert.match(source, /await ligaudioModule\.handleCommand\(update\.message/);
+  assert.doesNotMatch(source, /MUSIC_PRIVATE_LIBRARY_JSON/);
   assert.doesNotMatch(source, /searchPublicTelegram|sendApprovedTelegramAudio|MUSIC_AUDIO_CHANNELS|MUSIC_TELEGRAM_CHANNELS/);
 });
 
-test("real webhook routes direct Music request before private forwarding and other handlers", async () => {
+test("real webhook: /AstroAI Music goes to ligaudio search, replies in the same chat and is not forwarded", async () => {
   const { default: handler } = await import("../api/webhook.js");
   const originalFetch = globalThis.fetch;
   const settings = { TELEGRAM_TOKEN: "987654:synthetic", BOT_WEBHOOK_SECRET: "synthetic-webhook",
-    VERCEL_ENV: "production", MUSIC_PRIVATE_LIBRARY_JSON: JSON.stringify(fakeLibrary), GINT_ACTIVATION: "",
-    FORWARD_TO_CHAT_ID: "-100999999" };
+    VERCEL_ENV: "production", GINT_ACTIVATION: "", FORWARD_TO_CHAT_ID: "-100999999" };
   const old = {};
   for (const [k,v] of Object.entries(settings)) { old[k] = process.env[k]; process.env[k] = v; }
-  const calls = [];
+  const telegramCalls = [];
+  let externalCalls = 0;
   globalThis.fetch = async (url, opts) => {
-    if (url.startsWith("https://api.audius.co/v1/tracks/search?")) {
-      calls.push([url, null]);
-      return Response.json({data:[]});
+    if (url.startsWith("https://api.telegram.org/")) {
+      const body = JSON.parse(opts.body);
+      telegramCalls.push([url, body]);
+      return Response.json({ ok: true, result: { message_id: 555 } });
     }
-    const body = JSON.parse(opts.body);
-    calls.push([url, body]);
-    if (url.endsWith("/sendAudio") || url.endsWith("/sendMessage")) {
-      return { ok: true, json: async () => ({ ok: true, result: { message_id: 555 } }) };
-    }
-    throw new Error("Unexpected synthetic endpoint: " + url);
+    // Сайты-источники и поиск для теста недоступны: модуль должен это пережить
+    // и вежливо ответить «не нашёл» в тот же чат, без платных провайдеров.
+    externalCalls += 1;
+    return new Response("", { status: 404 });
   };
   async function run(message) {
     let status;
@@ -217,19 +217,12 @@ test("real webhook routes direct Music request before private forwarding and oth
     assert.equal(status, 200);
   }
   try {
-    await run(dm("/AstroAI Music Synthetic Artist — Blue Window"));
-    assert.deepEqual(calls.map(x => x[0]), ["https://api.telegram.org/bot987654:synthetic/sendAudio"]);
-    assert.equal(calls[0][1].audio, F1);
-    assert.equal(calls[0][1].chat_id, OWNER);
     await run(dm("/AstroAI Music Unknown synthetic record"));
-    assert.equal(calls.length, 3);
-    assert.match(calls[1][0],/api\.audius\.co/);
-    assert.equal(calls[2][1].chat_id, OWNER);
-    assert.match(calls[2][1].text, /не нашёл/);
-    await run(dm("/AstroAI Music HoliznaCC0 — Phonk ish"));
-    assert.equal(calls.length, 4);
-    assert.match(calls[3][1].text,/freemusicarchive\.org/);
-    assert.match(calls[3][1].text,/CC0/);
+    assert.equal(telegramCalls.length, 1, "в Telegram уходит ровно одно сообщение");
+    assert.match(telegramCalls[0][0], /\/sendMessage$/);
+    assert.equal(telegramCalls[0][1].chat_id, OWNER, "ответ в тот же чат, без пересылки в FORWARD_TO_CHAT_ID");
+    assert.match(telegramCalls[0][1].text, /не нашёл/i);
+    assert.ok(externalCalls >= 1, "поиск шёл через ligaudio-источники");
   } finally {
     globalThis.fetch = originalFetch;
     for (const [key,value] of Object.entries(old)) {

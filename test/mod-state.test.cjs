@@ -106,20 +106,24 @@ test('real webhook: admin lists migrated state, persists changes and rejects non
     assert.equal(status,200);
   }
   try{
-    await run('/AstroAI help');assert.match(sent.at(-1).text,/\/AstroAI show_build/);
+    const beforeHelp=sent.length;
+    await run('/AstroAI help');
+    assert.equal(sent.length,beforeHelp+1);
+    assert.match(sent.at(-1).text,/\/AstroAI admin/);
+    assert.doesNotMatch(sent.at(-1).text,/show_build/, 'скрытая show_build не рекламируется в справке');
+    const beforeShow=sent.length;
     await run('/AstroAI show_build');
-    assert.match(sent.at(-1).text,/Текущая сборка Vercel/);
-    assert.match(sent.at(-1).text,/astroai-example\.vercel\.app/);
-    assert.match(sent.at(-1).text,/abc123def456/);
-    assert.match(sent.at(-1).text,/Add build info &lt;safe&gt;/);
-    assert.doesNotMatch(sent.at(-1).text,/Add build info <safe>/);
+    assert.equal(sent.length,beforeShow, 'скрытая show_build молчит и не шлёт билд-инфо');
     await run('/AstroAI admin');assert.match(sent.at(-1).text,/Админ-модерация/);
     await run('/AstroAI admin list');assert.match(sent.at(-1).text,/Модерация выключена/);
     await run('/AstroAI admin on');assert.match(sent.at(-1).text,/Модерация включена/);
     assert.equal(JSON.parse(body).mod['-1001234567890'].enabled,true);
     await run('/AstroAI admin ads off');assert.equal(JSON.parse(body).mod['-1001234567890'].adsEnabled,false);
     assert.equal(JSON.parse(body).mod['-1001234567890'].users['12345678'].warn,1);
-    admin=false;await run('/AstroAI show_build');assert.match(sent.at(-1).text,/только для админов/);
+    admin=false;
+    const beforeNonAdmin=sent.length;
+    await run('/AstroAI show_build');
+    assert.equal(sent.length,beforeNonAdmin, 'скрытая show_build молчит и для не-админа');
     await run('/AstroAI admin off');assert.match(sent.at(-1).text,/только для админов/);
     assert.equal(writes,2);
   }finally{
