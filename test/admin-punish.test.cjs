@@ -296,11 +296,8 @@ test("помилование с того света: снимает бан и м
   assert.deepEqual(f.pardonActions.map(a => a.type), ["unmute", "unban", "resetWarnings"]);
   assert.ok(f.pardonActions.every(a => String(a.chatId) === String(f.chatId) && a.userId === 555));
   assert.equal(f.sent.length, 2);
-  assert.match(f.sent[1].text, /помилование с того света/);
-  assert.match(f.sent[1].text, /бан снят/);
-  assert.match(f.sent[1].text, /мут снят/);
-  assert.match(f.sent[1].text, /предупреждения обнулены/);
-  assert.match(f.sent[1].text, /Нарушитель Петров/);
+  assert.equal(f.sent[1].text, "🕊️ @bad_user, помилован с того света.");
+  assert.doesNotMatch(f.sent[1].text, /бан снят|мут снят|предупреждения обнулены/);
   assert.equal(f.sent[1].reply_parameters.message_id, 88);
   assert.equal(f.cache.map.size, 0);
 });
