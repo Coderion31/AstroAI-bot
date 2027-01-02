@@ -283,6 +283,7 @@ test("меню содержит стандартные расстрелы и к�
     assert.match(f.sent.at(-1).text, new RegExp(icon));
     assert.ok(f.sent.at(-1).text.includes("<b>" + label + "</b>"));
     assert.ok(f.sent.at(-1).text.includes("— " + flavor + "."));
+    assert.ok(f.sent.at(-1).text.includes("\nИсполнитель: Служба Групповой Безопасности 1324 (СГБ 1324)."));
     assert.doesNotMatch(f.sent.at(-1).text, /бан навсегда/);
     assert.match(f.sent.at(-1).text, /Причина: приговор/);
   }
