@@ -1016,7 +1016,7 @@ export default async function handler(req, res) {
       us.warn = 0;
       us.ads = 0;
       await stateWrite(st);
-      await adminSend({ text: "🕊️ Помилование с того света для " + userId + ": снял мут/бан и обнулил предупреждения." }).catch(function () { return null; });
+      await adminSend({ text: "🕊️ Помилование с того света применено для " + userId + "." }).catch(function () { return null; });
       return { ok: true };
     }
     if (sub === "punishments" || sub === "punish") {
