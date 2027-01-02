@@ -8,7 +8,10 @@ import talkModule from "../lib/talk.cjs";
 import gamesModule from "../lib/games.cjs";
 import userIdModule from "../lib/user-id.cjs";
 import calculatorModule from "../lib/calculator.js";
+import gosrasstrelModule from "../lib/gosrasstrel.cjs";
+import adminPunishModule from "../lib/admin-punish.cjs";
 import modState from "../lib/mod-state.cjs";
+import { isAnonymousGroupAdmin } from "../lib/anonymous-admin.cjs";
 const { createModerationStore, BotStateError } = modState;
 const { calcSolve } = calculatorModule;
 
@@ -93,6 +96,16 @@ export default async function handler(req, res) {
   // Справочник username → ID для /AstroAI User ID (только те, кого видит бот, TTL 30 дней).
   function getUserIdCache() {
     return getCache({ namespace: "astroai-userids-" + TELEGRAM_TOKEN.split(":")[0] });
+  }
+
+  // Временные сессии шуточной записи на Госрасстрел (TTL 15 минут, без постоянного хранения).
+  function getGosrasstrelCache() {
+    return getCache({ namespace: "astroai-gosrasstrel-" + TELEGRAM_TOKEN.split(":")[0] });
+  }
+
+  // Временные сессии ручного наказания в /AstroAI admin (TTL 15 минут).
+  function getAdminPunishCache() {
+    return getCache({ namespace: "astroai-admin-punish-" + TELEGRAM_TOKEN.split(":")[0] });
   }
 
   async function tgTyping() {
@@ -237,7 +250,7 @@ export default async function handler(req, res) {
       "<code>/AstroAI Games</code>\n" +
       "Города, цепочка слов и случайные слова. Выйти — <code>/AstroAI Games stop</code>.\n\n" +
       "🆔 <b>Узнать ID</b>\n" +
-      "<code>/AstroAI User ID @username</code>\n" +
+      "<code>/AstroAI User ID</code>\n" +
       "Покажет ID пользователя, канала или чата по юзернейму. Ответом на сообщение — ID его автора.\n\n" +
       "🧮 <b>Калькулятор</b>\n" +
       "<code>/AstroAI Calculator (8-3)*4^2</code>\n" +
@@ -245,10 +258,12 @@ export default async function handler(req, res) {
       "🔎 <b>Поиск в интернете</b>\n" +
       "<code>/AstroAI Search Почему небо голубое?</code>\n" +
       "Найдёт короткий ответ.\n\n" +
+      "🎟️ <b>Запись на Госрасстрел</b>\n" +
+      "<code>/AstroAI Запись на Госрасстрел</code>\n" +
+      "Пошаговая запись и талон.\n\n" +
       "🛡️ <b>Группа и админы</b>\n" +
       "<code>/AstroAI admin</code>\n" +
-      "Откроет настройки модерации группы.\n" +
-      "<code>/AstroAI show_build</code> — сведения о текущем развёртывании (для админов группы).\n\n" +
+      "Откроет настройки модерации группы.\n\n" +
       "<code>/forward_info</code>\n" +
       "Покажет ID этого чата для FORWARD_TO_CHAT_ID (только для админов группы).\n\n" +
       "<code>/start</code> — показать это сообщение ещё раз"
@@ -476,30 +491,47 @@ export default async function handler(req, res) {
   }
 
   async function handleAdminCommand(message) {
-    const msgText = message && message.text ? String(message.text) : "";
-    const m = msgText.match(/^\/astroai\s+admin(?:\s+([\s\S]+))?$/i);
-    const showBuild = /^\/astroai\s+show_build\s*$/i.test(msgText);
+    const msgText = message && message.text ? String(message.text).trim() : "";
+    // Стандартная форма команд: /AstroAI admin ... и /AstroAI show_build,
+    // в группах Telegram добавляет имя бота: /AstroAI@ИмяБота show_build.
+    const addressed = msgText.match(/^\/astroai(?:@([a-z0-9_]+))?(?:\s+([\s\S]+))?$/i);
+    if (!addressed) return null;
+    const botUsername = process.env.BOT_USERNAME || "AstroAI_1324bot";
+    if (addressed[1] && addressed[1].toLowerCase() !== String(botUsername).toLowerCase()) return null;
+    const commandText = (addressed[2] || "").trim();
+    const m = commandText.match(/^admin(?:\s+([\s\S]+))?$/i);
+    const showBuild = /^show_build\s*$/i.test(commandText);
     if (!m && !showBuild) return null;
     const rest = m ? (m[1] || "").trim() : "";
     const chat = message.chat || {};
     const from = message.from || {};
-    // Только группы и админы
-    if (chat.type === "private") {
-      await tgSend({ text: "Эта команда работает только в группах и доступна их администраторам." }).catch(function () { return null; });
-      return { ok: true };
+    const anonAdmin = isAnonymousGroupAdmin(message);
+    const adminReply = {};
+    if (message.is_topic_message && Number.isSafeInteger(message.message_thread_id) && message.message_thread_id > 0) {
+      adminReply.message_thread_id = message.message_thread_id;
     }
-    const chatId = String(chat.id);
-    if (!(await isChatAdmin(chatId, from.id))) {
-      await tgSend({ text: "⛔ Эта команда только для админов группы." }).catch(function () { return null; });
-      return { ok: true };
+    if (Number.isSafeInteger(message.message_id) && message.message_id > 0) {
+      adminReply.reply_parameters = { message_id: message.message_id, allow_sending_without_reply: true };
     }
+    const adminSend = extra => tgSend(Object.assign({}, adminReply, extra));
 
     if (showBuild) {
+      // В личке show_build доступна без проверки админа группы; в группе — только админам,
+      // включая анонимных (пишущих от лица группы).
+      if (chat.type !== "private" && !anonAdmin && !(await isChatAdmin(String(chat.id), from.id))) {
+        await adminSend({ text: "⛔ Эта команда только для админов группы." }).catch(function () { return null; });
+        return { ok: true };
+      }
       const buildValue = (name, maxLength = 200) => {
         const value = String(process.env[name] || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, maxLength);
         return escapeHtml(value || "не указано");
       };
-      await tgSend({
+      // Дата и время ответа на команду в конце сообщения — по Москве (UTC+3, без перевода часов).
+      const mskNow = new Date(Date.now() + 3 * 3600 * 1000);
+      const pad2 = n => String(n).padStart(2, "0");
+      const sentAt = pad2(mskNow.getUTCDate()) + "." + pad2(mskNow.getUTCMonth() + 1) + "." + mskNow.getUTCFullYear() + ", " +
+        pad2(mskNow.getUTCHours()) + ":" + pad2(mskNow.getUTCMinutes()) + ":" + pad2(mskNow.getUTCSeconds()) + " (МСК)";
+      await adminSend({
         text: "🏗️ <b>Текущая сборка Vercel</b>\n" +
           "Окружение: <code>" + buildValue("VERCEL_ENV") + "</code>\n" +
           "Deployment URL: <code>" + buildValue("VERCEL_URL") + "</code>\n" +
@@ -509,8 +541,20 @@ export default async function handler(req, res) {
           "Автор: <code>" + buildValue("VERCEL_GIT_COMMIT_AUTHOR_NAME") + "</code>\n" +
           "Сообщение: <code>" + buildValue("VERCEL_GIT_COMMIT_MESSAGE", 300) + "</code>\n" +
           "Регион: <code>" + buildValue("VERCEL_REGION") + "</code>\n" +
-          "Deployment ID: <code>" + buildValue("VERCEL_DEPLOYMENT_ID") + "</code>"
+          "Deployment ID: <code>" + buildValue("VERCEL_DEPLOYMENT_ID") + "</code>\n" +
+          "🕒 <b>Дата и время ответа:</b> <code>" + sentAt + "</code>"
       }).catch(function () { return null; });
+      return { ok: true };
+    }
+
+    // Остальные админ-команды — только в группах и только их администраторам
+    if (chat.type === "private") {
+      await adminSend({ text: "Эта команда работает только в группах и доступна их администраторам." }).catch(function () { return null; });
+      return { ok: true };
+    }
+    const chatId = String(chat.id);
+    if (!anonAdmin && !(await isChatAdmin(chatId, from.id))) {
+      await adminSend({ text: "⛔ Эта команда только для админов группы." }).catch(function () { return null; });
       return { ok: true };
     }
 
@@ -522,13 +566,13 @@ export default async function handler(req, res) {
     if (sub === "on") {
       cs.enabled = true;
       await stateWrite(st);
-      await tgSend({ text: "🛡️ Модерация включена. Проверь настройки командой /AstroAI admin list." }).catch(function () { return null; });
+      await adminSend({ text: "🛡️ Модерация включена. Проверь настройки командой /AstroAI admin list." }).catch(function () { return null; });
       return { ok: true };
     }
     if (sub === "off") {
       cs.enabled = false;
       await stateWrite(st);
-      await tgSend({ text: "🛡️ Модерация выключена." }).catch(function () { return null; });
+      await adminSend({ text: "🛡️ Модерация выключена." }).catch(function () { return null; });
       return { ok: true };
     }
     if (sub === "ads") {
@@ -538,7 +582,7 @@ export default async function handler(req, res) {
         await stateWrite(st);
       }
       const status = cs.adsEnabled === false ? "выключено" : "включено";
-      await tgSend({
+      await adminSend({
         text: "Распознавание рекламы " + status + (cs.enabled ? "." : ". Общая модерация чата выключена.") +
           "\nКоманды: <code>/AstroAI admin ads on</code> и <code>/AstroAI admin ads off</code>."
       }).catch(() => null);
@@ -547,29 +591,29 @@ export default async function handler(req, res) {
     if (sub === "add") {
       const word = parts.slice(1).join(" ").trim().toLowerCase();
       if (!word) {
-        await tgSend({ text: "Напиши слово после add: <code>/AstroAI admin add дурак</code>" }).catch(function () { return null; });
+        await adminSend({ text: "Напиши слово после add: <code>/AstroAI admin add дурак</code>" }).catch(function () { return null; });
         return { ok: true };
       }
       if (cs.words.indexOf(word) === -1) cs.words.push(word);
       await stateWrite(st);
-      await tgSend({ text: "➕ Добавил слово: <code>" + escapeHtml(word) + "</code>. Сейчас в списке: " + cs.words.length }).catch(function () { return null; });
+      await adminSend({ text: "➕ Добавил слово: <code>" + escapeHtml(word) + "</code>. Сейчас в списке: " + cs.words.length }).catch(function () { return null; });
       return { ok: true };
     }
     if (sub === "remove") {
       const word = parts.slice(1).join(" ").trim().toLowerCase();
       const idx = cs.words.indexOf(word);
       if (idx === -1) {
-        await tgSend({ text: "Такого слова нет в списке." }).catch(function () { return null; });
+        await adminSend({ text: "Такого слова нет в списке." }).catch(function () { return null; });
         return { ok: true };
       }
       cs.words.splice(idx, 1);
       await stateWrite(st);
-      await tgSend({ text: "➖ Убрал слово: <code>" + escapeHtml(word) + "</code>. Осталось: " + cs.words.length }).catch(function () { return null; });
+      await adminSend({ text: "➖ Убрал слово: <code>" + escapeHtml(word) + "</code>. Осталось: " + cs.words.length }).catch(function () { return null; });
       return { ok: true };
     }
     if (sub === "list") {
       const words = cs.words.length ? cs.words.map(function (w) { return "<code>" + escapeHtml(w) + "</code>"; }).join(", ") : "— нет своих —";
-      await tgSend({
+      await adminSend({
         text: "🛡️ <b>Модерация " + (cs.enabled ? "включена" : "выключена") + "</b>\n\n" +
           "Бот автоматически следит за матом и грубостью (встроенный словарь).\n" +
           "Распознавание рекламы " + (cs.adsEnabled === false ? "выключено" : "включено") + ".\n" +
@@ -583,7 +627,7 @@ export default async function handler(req, res) {
       cs.words = [];
       cs.users = {};
       await stateWrite(st);
-      await tgSend({ text: "🔄 Сбросил список слов и счётчики предупреждений." }).catch(function () { return null; });
+      await adminSend({ text: "🔄 Сбросил список слов и счётчики предупреждений." }).catch(function () { return null; });
       return { ok: true };
     }
     if (sub === "warn" && parts[1]) {
@@ -593,29 +637,29 @@ export default async function handler(req, res) {
         us.warn = 0;
         us.ads = 0;
         await stateWrite(st);
-        await tgSend({ text: "🔄 Обнулил предупреждения пользователю " + userId + "." }).catch(function () { return null; });
+        await adminSend({ text: "🔄 Обнулил предупреждения пользователю " + userId + "." }).catch(function () { return null; });
         return { ok: true };
       }
     }
     if (sub === "unmute") {
       const userId = /^[1-9]\d{0,15}$/.test(parts[1] || "") && Number.isSafeInteger(Number(parts[1])) ? parts[1] : "";
       if (!userId) {
-        await tgSend({ text: "Укажи ID: <code>/AstroAI admin unmute ID</code>" }).catch(function () { return null; });
+        await adminSend({ text: "Укажи ID: <code>/AstroAI admin unmute ID</code>" }).catch(function () { return null; });
         return { ok: true };
       }
       const r = await tgUnmute(chatId, userId);
       const ok = r && r.ok ? await r.json().catch(function () { return null; }) : null;
       if (ok && ok.ok) {
-        await tgSend({ text: "🔊 Снял мут с пользователя " + userId + "." }).catch(function () { return null; });
+        await adminSend({ text: "🔊 Снял мут с пользователя " + userId + "." }).catch(function () { return null; });
       } else {
-        await tgSend({ text: "⚠️ Не удалось снять мут (" + ((ok && ok.description) || "ошибка") + ").\nПроверь, что я админ группы." }).catch(function () { return null; });
+        await adminSend({ text: "⚠️ Не удалось снять мут (" + ((ok && ok.description) || "ошибка") + ").\nПроверь, что я админ группы." }).catch(function () { return null; });
       }
       return { ok: true };
     }
     if (sub === "unban") {
       const userId = /^[1-9]\d{0,15}$/.test(parts[1] || "") && Number.isSafeInteger(Number(parts[1])) ? parts[1] : "";
       if (!userId) {
-        await tgSend({ text: "Укажи ID: <code>/AstroAI admin unban ID</code>" }).catch(function () { return null; });
+        await adminSend({ text: "Укажи ID: <code>/AstroAI admin unban ID</code>" }).catch(function () { return null; });
         return { ok: true };
       }
       const r = await tgUnban(chatId, userId);
@@ -625,16 +669,16 @@ export default async function handler(req, res) {
         us.warn = 0;
         us.ads = 0;
         await stateWrite(st);
-        await tgSend({ text: "🔓 Разбанил пользователя " + userId + " и обнулил его предупреждения." }).catch(function () { return null; });
+        await adminSend({ text: "🔓 Разбанил пользователя " + userId + " и обнулил его предупреждения." }).catch(function () { return null; });
       } else {
-        await tgSend({ text: "⚠️ Не удалось разбанить (" + ((ok && ok.description) || "ошибка") + ").\nВозможно, пользователь не забанен или я не админ." }).catch(function () { return null; });
+        await adminSend({ text: "⚠️ Не удалось разбанить (" + ((ok && ok.description) || "ошибка") + ").\nВозможно, пользователь не забанен или я не админ." }).catch(function () { return null; });
       }
       return { ok: true };
     }
     if (sub === "pardon") {
       const userId = /^[1-9]\d{0,15}$/.test(parts[1] || "") && Number.isSafeInteger(Number(parts[1])) ? parts[1] : "";
       if (!userId) {
-        await tgSend({ text: "Укажи ID: <code>/AstroAI admin pardon ID</code>" }).catch(function () { return null; });
+        await adminSend({ text: "Укажи ID: <code>/AstroAI admin pardon ID</code>" }).catch(function () { return null; });
         return { ok: true };
       }
       // Снимаем и мут, и бан (оба вызова безопасны — несуществующие игнорируются), плюс обнуляем счётчик
@@ -644,7 +688,7 @@ export default async function handler(req, res) {
       us.warn = 0;
       us.ads = 0;
       await stateWrite(st);
-      await tgSend({ text: "🕊️ Помиловал " + userId + ": снял мут/бан и обнулил предупреждения." }).catch(function () { return null; });
+      await adminSend({ text: "🕊️ Помилование с того света применено для " + userId + "." }).catch(function () { return null; });
       return { ok: true };
     }
     if (sub === "punishments" || sub === "punish") {
@@ -654,7 +698,7 @@ export default async function handler(req, res) {
         if (u && (u.warn || u.ads)) list.push("• <code>" + escapeHtml(uid) + "</code> — реклама: " +
           (u.ads || 0) + ", запрещённые слова: " + (u.warn || 0));
       }
-      await tgSend({
+      await adminSend({
         text: "🛡️ <b>Наказания в этом чате</b>\n\n" +
           (list.length ? list.join("\n") : "Пока никого не наказывали.")
       }).catch(function () { return null; });
@@ -662,7 +706,7 @@ export default async function handler(req, res) {
     }
 
     // Подсказка
-    await tgSend({
+    await adminSend({
       text: "🛡️ <b>Админ-модерация</b>\n\n" +
         "Модерация автоматически распознаёт рекламу, мат и грубость.\n\n" +
         "• <code>/AstroAI admin ads on</code> — включить проверку рекламы\n" +
@@ -673,10 +717,14 @@ export default async function handler(req, res) {
         "• <code>/AstroAI admin remove слово</code> — убрать слово\n" +
         "• <code>/AstroAI admin list</code> — статус и список\n" +
         "• <code>/AstroAI admin punishments</code> — кто и сколько нарушал\n\n" +
+        "Ручное наказание (ответом на сообщение или по ID/@username):\n" +
+        "• <code>/AstroAI admin ban [ID|@username]</code> — выбрать меру: мут/бан, срок, расстрелы, казни или помилование с того света\n" +
+        "• <code>/AstroAI admin mute [ID|@username]</code> — то же меню наказаний\n" +
+        "• <code>/AstroAI admin punish [ID|@username]</code> — то же меню наказаний\n\n" +
         "Работа с наказаниями (по ID пользователя):\n" +
         "• <code>/AstroAI admin unmute ID</code> — снять мут\n" +
         "• <code>/AstroAI admin unban ID</code> — разбанить\n" +
-        "• <code>/AstroAI admin pardon ID</code> — полное помилование (мут+бан+предупреждения)\n" +
+        "• <code>/AstroAI admin pardon ID</code> — помилование с того света (мут+бан+предупреждения)\n" +
         "• <code>/AstroAI admin warn ID</code> — обнулить предупреждения\n" +
         "• <code>/AstroAI admin reset</code> — сбросить свои слова и счётчики\n\n" +
         "• <code>/forward_info</code> — показать ID этого чата для FORWARD_TO_CHAT_ID (только админам группы)\n\n" +
@@ -932,6 +980,68 @@ export default async function handler(req, res) {
   });
   if (moderated || gintHandled) return res.status(200).json({ ok: true });
   if (update.edited_message) return res.status(200).json({ ok: true });
+
+  if (update.message) {
+    // /AstroAI admin ban|mute|punish — ручное наказание участника с выбором меры.
+    const adminPunishHandled = await adminPunishModule.handle(update.message, {
+      send: tgSend,
+      token: TELEGRAM_TOKEN,
+      botUsername: process.env.BOT_USERNAME || "AstroAI_1324bot",
+      getCache: getAdminPunishCache,
+      getUserIdCache: getUserIdCache,
+      isChatAdmin,
+      restrict: tgRestrict,
+      ban: tgBan,
+      unmute: tgUnmute,
+      unban: tgUnban,
+      resetWarnings: async (chatIdValue, userIdValue) => {
+        try {
+          const st = await stateRead();
+          const cs = modChatState(st, String(chatIdValue));
+          const us = modUserState(cs, String(userIdValue));
+          if (us.warn || us.ads) {
+            us.warn = 0;
+            us.ads = 0;
+            await stateWrite(st);
+          }
+          return true;
+        } catch (error) {
+          if (error instanceof BotStateError) {
+            console.warn(error.message);
+            return false;
+          }
+          throw error;
+        }
+      }
+    }).catch(error => {
+      console.warn("Ручное наказание недоступно:", error && error.message || error);
+      return false;
+    });
+    if (adminPunishHandled) {
+      res.status(200).json({ ok: true });
+      return;
+    }
+  }
+
+  // /AstroAI Запись на Госрасстрел — шуточная пошаговая запись и талон с сайта.
+  // Обрабатывается до остальных команд, чтобы ловить и текстовые ответы, и фото.
+  if (update.message) {
+    const gosHandled = await gosrasstrelModule.handle(update.message, {
+      send: tgSend,
+      token: TELEGRAM_TOKEN,
+      botUsername: process.env.BOT_USERNAME || "AstroAI_1324bot",
+      getCache: getGosrasstrelCache,
+      waitUntil: promise => waitUntil(promise)
+    }).catch(error => {
+      console.warn("Госрасстрел недоступен:", error && error.message || error);
+      return false;
+    });
+    if (gosHandled) {
+      res.status(200).json({ ok: true });
+      return;
+    }
+  }
+
   if (update.message && update.message.text) {
     // Админ-команды (только для админов группы)
     const adminCmd = await handleAdminCommand(update.message).catch(async error => {
@@ -1079,7 +1189,7 @@ export default async function handler(req, res) {
       } else {
         const chatId = String(srcChat.id);
         // Анонимный админ пишет от имени группы: sender_chat совпадает с этим чатом.
-        const anonymousAdmin = Boolean(msg.sender_chat) && String(msg.sender_chat.id) === chatId;
+        const anonymousAdmin = isAnonymousGroupAdmin(msg);
         const fromId = msg.from && msg.from.id;
         const allowed = anonymousAdmin ? true : await isChatAdmin(chatId, fromId);
         if (allowed === null || allowed === undefined) {

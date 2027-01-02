@@ -9,6 +9,7 @@ const EXPECTED_HEADINGS = [
   "🆔 <b>Узнать ID</b>",
   "🧮 <b>Калькулятор</b>",
   "🔎 <b>Поиск в интернете</b>",
+  "🎟️ <b>Запись на Госрасстрел</b>",
   "🛡️ <b>Группа и админы</b>"
 ];
 
@@ -52,6 +53,11 @@ test("приветствие /start и /AstroAI: у каждого заголо�
       for (const heading of EXPECTED_HEADINGS) {
         assert.ok(text.includes(heading), command + ": нет заголовка " + heading);
       }
+      // В примере команды «Узнать ID» не должно быть @username.
+      assert.match(text, /<code>\/AstroAI User ID<\/code>/);
+      assert.ok(!text.includes("User ID @username"), "лишний @username в примере команды");
+      // Служебная show_build не должна упоминаться в приветствии.
+      assert.ok(!text.includes("show_build"), "show_build не должна быть в приветствии");
       // Любой заголовок <b>…</b> в начале строки (кроме приветствия) начинается с эмодзи.
       const headings = text.split("\n").filter(line => /^(?:<b>|[^\w\s<])/.test(line) && /^.*?<b>[^<]+<\/b>/.test(line) && line.trim().endsWith("</b>"));
       for (const heading of headings) {
